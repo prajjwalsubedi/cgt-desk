@@ -6,15 +6,12 @@ on:
       - main
     tags:
       - 'v*'
-
   workflow_dispatch:
 
 permissions:
   contents: write
 
-
 jobs:
-
   test:
     name: Test and compile
     runs-on: ubuntu-latest
@@ -63,12 +60,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
-      - name: Show Windows build files
-        shell: powershell
-        run: |
-          Get-ChildItem -Path release -Recurse
-
-      - name: Upload Windows build
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: cgt-desk-windows-x64
@@ -104,12 +96,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
-      - name: Show macOS build files
-        shell: bash
-        run: |
-          find release -maxdepth 2 -type f -print
-
-      - name: Upload macOS build
+      - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: cgt-desk-macos-dmg
@@ -121,24 +108,19 @@ jobs:
 
 
   release:
-    name: Publish tagged release
-
+    name: Publish public release
     if: startsWith(github.ref, 'refs/tags/v')
-
     needs:
       - windows
       - macos
-
     runs-on: ubuntu-latest
 
     steps:
-
       - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: cgt-desk-windows-x64
           path: release-assets/windows
-
 
       - name: Download macOS artifacts
         uses: actions/download-artifact@v4
@@ -146,59 +128,17 @@ jobs:
           name: cgt-desk-macos-dmg
           path: release-assets/macos
 
-
-      - name: Show downloaded release files
+      - name: Show release files
         shell: bash
         run: |
-          echo "Windows:"
+          echo "Windows files:"
           find release-assets/windows -type f -print
 
           echo ""
-          echo "macOS:"
+          echo "macOS files:"
           find release-assets/macos -type f -print
 
-
-      # ----------------------------------------------------------
-      # Create release in PRIVATE cgt-desk repository
-      # ----------------------------------------------------------
-
-      - name: Create private CGT Desk GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-
-          gh release create "$GITHUB_REF_NAME" \
-            release-assets/windows/* \
-            release-assets/macos/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "CGT Desk $GITHUB_REF_NAME" \
-            --generate-notes
-
-
-      # ----------------------------------------------------------
-      # Prepare public update release
-      # ----------------------------------------------------------
-
-      - name: Prepare public update information
-        shell: bash
-        run: |
-          set -e
-
-          VERSION="${GITHUB_REF_NAME#v}"
-
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-
-          echo "Release version: ${VERSION}"
-          echo "Release tag: ${GITHUB_REF_NAME}"
-
-
-      # ----------------------------------------------------------
-      # Create or update PUBLIC cgt-desk-updates GitHub Release
-      # ----------------------------------------------------------
-
-      - name: Create public update release
+      - name: Publish to cgt-desk-updates
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.CGT_UPDATES_TOKEN }}
@@ -206,16 +146,16 @@ jobs:
           set -e
 
           UPDATE_REPO="prajjwalsubedi/cgt-desk-updates"
+          TAG="$GITHUB_REF_NAME"
 
-          echo "Publishing ${GITHUB_REF_NAME} to ${UPDATE_REPO}"
+          echo "Publishing $TAG to $UPDATE_REPO"
 
-          if gh release view "$GITHUB_REF_NAME" \
-              --repo "$UPDATE_REPO" >/dev/null 2>&1; then
+          if gh release view "$TAG" \
+            --repo "$UPDATE_REPO" >/dev/null 2>&1; then
 
-            echo "Release already exists."
-            echo "Uploading/replacing release files."
+            echo "Release already exists. Replacing assets."
 
-            gh release upload "$GITHUB_REF_NAME" \
+            gh release upload "$TAG" \
               release-assets/windows/* \
               release-assets/macos/* \
               --repo "$UPDATE_REPO" \
@@ -223,201 +163,28 @@ jobs:
 
           else
 
-            echo "Creating public release."
+            echo "Creating new public release."
 
-            gh release create "$GITHUB_REF_NAME" \
+            gh release create "$TAG" \
               release-assets/windows/* \
               release-assets/macos/* \
               --repo "$UPDATE_REPO" \
-              --title "CGT Desk $GITHUB_REF_NAME" \
-              --notes "CGT Desk ${VERSION} desktop release for Windows and macOS."
+              --title "CGT Desk $TAG" \
+              --generate-notes
 
           fi
 
-
-      # ----------------------------------------------------------
-      # Update cgt-desk-updates repository files
-      # ----------------------------------------------------------
-
-      - name: Update CGT Desk update feed
-        shell: bash
-        env:
-          CGT_UPDATES_TOKEN: ${{ secrets.CGT_UPDATES_TOKEN }}
-        run: |
-          set -e
-
-          UPDATE_REPO="prajjwalsubedi/cgt-desk-updates"
-          RELEASE_DATE="$(date -u +%Y-%m-%d)"
-
-          WINDOWS_FILE="CGT Desk-Setup-${VERSION}-x64.exe"
-          MAC_INTEL_FILE="CGT Desk-${VERSION}-x64.dmg"
-          MAC_ARM_FILE="CGT Desk-${VERSION}-arm64.dmg"
-
-          WINDOWS_URL="https://github.com/${UPDATE_REPO}/releases/download/${GITHUB_REF_NAME}/CGT%20Desk-Setup-${VERSION}-x64.exe"
-
-          MAC_INTEL_URL="https://github.com/${UPDATE_REPO}/releases/download/${GITHUB_REF_NAME}/CGT%20Desk-${VERSION}-x64.dmg"
-
-          MAC_ARM_URL="https://github.com/${UPDATE_REPO}/releases/download/${GITHUB_REF_NAME}/CGT%20Desk-${VERSION}-arm64.dmg"
-
-
-          echo "Cloning update repository..."
-
-          git clone \
-            "https://x-access-token:${CGT_UPDATES_TOKEN}@github.com/${UPDATE_REPO}.git" \
-            updates-repo
-
-          cd updates-repo
-
-
-          mkdir -p windows
-          mkdir -p mac
-          mkdir -p releases
-
-
-          # ------------------------------------------------------
-          # latest.json
-          # ------------------------------------------------------
-
-          cat > latest.json <<EOF
-          {
-            "version": "${VERSION}",
-            "releaseDate": "${RELEASE_DATE}",
-            "releaseNotes": "CGT Desk ${GITHUB_REF_NAME}",
-            "releaseUrl": "https://github.com/${UPDATE_REPO}/releases/tag/${GITHUB_REF_NAME}",
-            "windows": {
-              "file": "${WINDOWS_FILE}",
-              "architecture": "x64",
-              "downloadUrl": "${WINDOWS_URL}"
-            },
-            "mac": {
-              "intel": {
-                "file": "${MAC_INTEL_FILE}",
-                "architecture": "x64",
-                "downloadUrl": "${MAC_INTEL_URL}"
-              },
-              "appleSilicon": {
-                "file": "${MAC_ARM_FILE}",
-                "architecture": "arm64",
-                "downloadUrl": "${MAC_ARM_URL}"
-              }
-            }
-          }
-          EOF
-
-
-          # ------------------------------------------------------
-          # Copy electron-builder Windows updater metadata
-          # ------------------------------------------------------
-
-          if [ -f "../release-assets/windows/latest.yml" ]; then
-
-            echo "Copying Windows updater metadata..."
-
-            cp \
-              "../release-assets/windows/latest.yml" \
-              windows/latest.yml
-
-          else
-
-            echo "Warning: latest.yml was not generated."
-
-          fi
-
-
-          # ------------------------------------------------------
-          # Copy electron-builder macOS updater metadata
-          # ------------------------------------------------------
-
-          if [ -f "../release-assets/macos/latest-mac.yml" ]; then
-
-            echo "Copying macOS updater metadata..."
-
-            cp \
-              "../release-assets/macos/latest-mac.yml" \
-              mac/latest-mac.yml
-
-          else
-
-            echo "Warning: latest-mac.yml was not generated."
-
-          fi
-
-
-          # ------------------------------------------------------
-          # Version history JSON
-          # ------------------------------------------------------
-
-          cat > "releases/${VERSION}.json" <<EOF
-          {
-            "version": "${VERSION}",
-            "tag": "${GITHUB_REF_NAME}",
-            "releaseDate": "${RELEASE_DATE}",
-            "releaseUrl": "https://github.com/${UPDATE_REPO}/releases/tag/${GITHUB_REF_NAME}",
-            "windows": {
-              "x64": {
-                "file": "${WINDOWS_FILE}",
-                "downloadUrl": "${WINDOWS_URL}"
-              }
-            },
-            "mac": {
-              "x64": {
-                "file": "${MAC_INTEL_FILE}",
-                "downloadUrl": "${MAC_INTEL_URL}"
-              },
-              "arm64": {
-                "file": "${MAC_ARM_FILE}",
-                "downloadUrl": "${MAC_ARM_URL}"
-              }
-            }
-          }
-          EOF
-
-
-          # ------------------------------------------------------
-          # Commit update feed
-          # ------------------------------------------------------
-
-          git config user.name "CGT Desk Release Bot"
-          git config user.email "actions@users.noreply.github.com"
-
-          git add latest.json
-          git add windows/
-          git add mac/
-          git add releases/
-
-
-          if git diff --cached --quiet; then
-
-            echo "Update feed already current."
-
-          else
-
-            git commit -m "Publish CGT Desk ${GITHUB_REF_NAME}"
-
-            git push origin main
-
-          fi
-
-
-      # ----------------------------------------------------------
-      # Verify public release
-      # ----------------------------------------------------------
-
-      - name: Verify public CGT Desk release
+      - name: Verify public release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.CGT_UPDATES_TOKEN }}
         run: |
-          set -e
-
-          echo "Public release:"
-          gh release view "$GITHUB_REF_NAME" \
-            --repo "prajjwalsubedi/cgt-desk-updates"
-
-          echo ""
-          echo "Release assets:"
-
           gh release view "$GITHUB_REF_NAME" \
             --repo "prajjwalsubedi/cgt-desk-updates" \
-            --json assets \
-            --jq '.assets[].name'
+            --json tagName,name,url,assets \
+            --jq '{
+              tag: .tagName,
+              name: .name,
+              url: .url,
+              assets: [.assets[].name]
+            }'
