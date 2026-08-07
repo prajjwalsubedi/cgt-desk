@@ -1,4 +1,4 @@
-name: Import CGT Desk source archive
+name: Assemble CGT Desk source
 
 on:
   push:
@@ -8,28 +8,25 @@ permissions:
   contents: write
 
 jobs:
-  unpack:
-    if: contains(github.event.head_commit.message, '[unpack-source]')
+  assemble:
+    if: contains(github.event.head_commit.message, '[assemble-source]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Rebuild source archive
+      - name: Assemble large source files
         shell: bash
         run: |
           set -euo pipefail
-          cat .source-parts/part-* > /tmp/cgt-source.b64
-          base64 --decode /tmp/cgt-source.b64 > /tmp/cgt-source.tar.xz
-          rm -rf /tmp/cgt-source
-          mkdir -p /tmp/cgt-source
-          tar -xJf /tmp/cgt-source.tar.xz -C /tmp/cgt-source
-          cp -a /tmp/cgt-source/. .
-          rm -rf dist dist-electron release node_modules .source-parts
-          find . -name '*.tsbuildinfo' -delete
+          mkdir -p src/lib
+          cat .source-text/App.tsx.part-* > src/App.tsx
+          cat .source-text/styles.css.part-* > src/styles.css
+          cat .source-text/reporting.ts.part-* > src/lib/reporting.ts
+          rm -rf .source-text .source-parts
 
-      - name: Commit complete source tree
+      - name: Commit assembled source
         shell: bash
         run: |
           set -euo pipefail
@@ -40,5 +37,5 @@ jobs:
             echo "No source changes to commit."
             exit 0
           fi
-          git commit -m "Import complete CGT Desk v0.11 source"
+          git commit -m "Assemble complete CGT Desk v0.11 source"
           git push
