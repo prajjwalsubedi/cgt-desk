@@ -1,0 +1,250 @@
+        <div className="content-stack">
+          {selected ? (
+            <>
+              <div className="panel asset-header-panel">
+                <div className="asset-heading">
+                  <div>
+                    <p className="eyebrow">{pretty(selected.category)} · {selected.domestic ? 'DOMESTIC' : 'INTERNATIONAL'}</p>
+                    <h2>{selected.code}</h2>
+                    <span>{selectedLocations.length ? selectedLocations.map((location) => `${location.accountName} (${num(location.quantity)})`).join(' · ') : selected.account}</span>
+                  </div>
+                  <StatusPill status={selected.valuationDate ? 'Valued' : 'Missing valuation'} good={Boolean(selected.valuationDate)} />
+                </div>
+                <div className="metric-grid compact">
+                  <Metric title="Units" value={num(selected.quantity)} hint="Closing quantity" />
+                  <Metric title="Cost Basis" value={money(selected.costBasis, currency)} hint="Click for source" onClick={() => onTrace(traceHoldings(`${selected.code} cost basis`, [selected]))} />
+                  <Metric title="Market Value" value={money(selected.marketValue, currency)} hint={selected.valuationDate || 'Cost used'} />
+                  <Metric title="Unrealized" value={money(selected.marketValue - selected.costBasis, currency)} hint="Value less cost" />
+                </div>
+              </div>
+
+              <div className="panel">
+                <PanelHeading title="Asset location and statements" subtitle="Where this asset is currently held, plus the latest statement and reconciliation status for each account." />
+                <SimpleTable rows={selectedLocations.map((location) => {
+                  const latestStatement = statements.filter((statement) => statement.accountId === location.accountId).sort((a,b) => b.statementDate.localeCompare(a.statementDate))[0];
+                  const reconciliation = reconciliations.filter((row) => row.accountId === location.accountId && row.shareCode === selected.code).sort((a,b) => b.date.localeCompare(a.date))[0];
+                  return { Account: location.accountName, Quantity: location.quantity, LastActivity: location.lastTransactionDate, LatestStatement: latestStatement?.statementDate ?? 'None', StatementReference: latestStatement?.reference ?? '', Reconciliation: reconciliation ? (reconciliation.resolved ? 'Reconciled' : 'Difference') : 'Not reconciled' };
+                })} />
+              </div>
+
+              <div className="panel">
+                <PanelHeading title="Transaction history" subtitle="All manual and imported activity linked to this asset code." />
+                <TransactionTable rows={transactions.filter((transaction) => transaction.shareCode === selected.code || transaction.relatedAssetCode === selected.code)} visibleColumns={['date', 'action', 'category', 'shareCode', 'description', 'quantity', 'price', 'fees', 'location', 'source']} />
+              </div>
+
+              <div className="panel">
+                <PanelHeading title="Disposal matching" subtitle="The acquisition cost used for every disposal of this asset." />
+                <MatchTable rows={matches.filter((match) => match.assetCode === selected.code)} currency={currency} />
+              </div>
+            </>
+          ) : (
+            <div className="panel"><EmptyState title="No assets yet" text="Add an opening balance, purchase, reward, or imported transaction to create an asset ledger." /></div>
+          )}
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+/** Manual transaction entry and searchable transaction register. */
+function Transactions({
+  rows,
+  draft,
+  setDraft,
+  add,
+  onDelete,
+  onDuplicate,
+  accounts,
+  statements
+}: {
+  rows: Transaction[];
+  draft: Transaction;
+  setDraft: (transaction: Transaction) => void;
+  add: () => void;
+  onDelete: (id: string) => void;
+  onDuplicate: (transaction: Transaction) => void;
+  accounts: AssetAccount[];
+  statements: StatementRecord[];
+}) {
+  const [search, setSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [showColumnSettings, setShowColumnSettings] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<TransactionColumnKey[]>(loadTransactionRegisterColumns);
+
+  // Persist only the register layout in browser storage. Transaction records
+  // remain untouched inside the .cgtdesk entity file.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('cgtDesk.transactionRegister.columns', JSON.stringify(visibleColumns));
+    } catch {
+      // A blocked localStorage implementation should never prevent accounting
+      // data from being entered, so the view simply falls back to this session.
+    }
+  }, [visibleColumns]);
+
+  const toggleColumn = (column: TransactionColumnKey) => {
+    setVisibleColumns((current) => {
+      if (current.includes(column)) {
+        // Keep at least one data column visible so the register cannot become
+        // an empty table by accident.
+        if (current.length === 1) return current;
+        return current.filter((candidate) => candidate !== column);
+      }
+      const enabled = new Set([...current, column]);
+      return transactionColumnOptions.map((option) => option.key).filter((key) => enabled.has(key));
+    });
+  };
+  const swap = draft.action === 'SWAP';
+  const income = ['REWARD', 'STAKING', 'MINING', 'AIRDROP', 'FORK'].includes(draft.action);
+  const split = draft.action === 'SPLIT';
+  const returnOfCapital = draft.action === 'RETURN_OF_CAPITAL';
+
+  const filteredRows = rows.filter((transaction) => {
+    const text = `${transaction.shareCode} ${transaction.description} ${transaction.transactionReference ?? ''} ${transaction.source ?? ''}`.toLowerCase();
+    if (search && !text.includes(search.toLowerCase())) return false;
+    if (actionFilter !== 'ALL' && transaction.action !== actionFilter) return false;
+    if (categoryFilter !== 'ALL' && transaction.category !== categoryFilter) return false;
+    return true;
+  });
+
+  return (
+    <Page>
+      <PageTitle title="Transactions" subtitle="Enter complete investment activity. The Share / Asset Code is mandatory for every record." />
+
+      <div className="panel form-panel compact-form-panel">
+        <PanelHeading title="New transaction" subtitle="Fields change based on the selected action. Required values are marked with an asterisk." />
+        <div className="form-section compact-section">
+          <h3>Transaction identity</h3>
+          <div className="field-grid dense-six">
+            <Field label="Transaction Date *"><input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></Field>
+            <Field label="Settlement Date"><input type="date" value={draft.settlementDate ?? ''} onChange={(event) => setDraft({ ...draft, settlementDate: event.target.value })} /></Field>
+            <Field label="Action *"><select value={draft.action} onChange={(event) => setDraft({ ...draft, action: event.target.value as Transaction['action'] })}>{actions.map((action) => <option key={action} value={action}>{pretty(action)}</option>)}</select></Field>
+            <Field label="Asset Category *"><select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value as AssetCategory })}>{categories.map((category) => <option key={category} value={category}>{pretty(category)}</option>)}</select></Field>
+            <Field label="Share / Asset Code *"><input value={draft.shareCode} onChange={(event) => setDraft({ ...draft, shareCode: event.target.value.toUpperCase() })} placeholder="AAPL, BTC, PROPERTY-001" /></Field>
+            <Field label="Description" wide><input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="Company, token, property, or transaction description" /></Field>
+            <Field label="Domestic / International"><select value={draft.domestic ? 'DOMESTIC' : 'INTERNATIONAL'} onChange={(event) => setDraft({ ...draft, domestic: event.target.value === 'DOMESTIC' })}><option value="DOMESTIC">Domestic</option><option value="INTERNATIONAL">International</option></select></Field>
+          </div>
+        </div>
+
+        <div className="form-section compact-section">
+          <h3>Quantity and value</h3>
+          <div className="field-grid dense-six">
+            {!split && <Field label="Quantity *"><input type="number" step="any" value={draft.quantity} onChange={(event) => setDraft({ ...draft, quantity: numberInput(event.target.value) })} /></Field>}
+            {!split && !returnOfCapital && <Field label="Price / Cost per Unit"><input type="number" step="any" value={draft.price} onChange={(event) => setDraft({ ...draft, price: numberInput(event.target.value) })} /></Field>}
+            {!split && <Field label="Fees / Commission / Gas"><input type="number" step="any" value={draft.fees} onChange={(event) => setDraft({ ...draft, fees: numberInput(event.target.value) })} /></Field>}
+            <Field label="Currency"><input value={draft.currency} onChange={(event) => setDraft({ ...draft, currency: event.target.value.toUpperCase() })} /></Field>
+            {(swap || income || returnOfCapital) && <Field label={returnOfCapital ? 'Return of Capital Amount *' : 'Fair Market Value *'}><input type="number" step="any" value={draft.fairMarketValue ?? 0} onChange={(event) => setDraft({ ...draft, fairMarketValue: numberInput(event.target.value) })} /></Field>}
+            {swap && <><Field label="Received Asset Code *"><input value={draft.relatedAssetCode ?? ''} onChange={(event) => setDraft({ ...draft, relatedAssetCode: event.target.value.toUpperCase() })} /></Field><Field label="Received Quantity *"><input type="number" step="any" value={draft.relatedQuantity ?? 0} onChange={(event) => setDraft({ ...draft, relatedQuantity: numberInput(event.target.value) })} /></Field></>}
+            {split && <Field label="Split Ratio *"><input type="number" step="any" value={draft.relatedQuantity ?? 0} onChange={(event) => setDraft({ ...draft, relatedQuantity: numberInput(event.target.value) })} placeholder="Example: 2 for a 2-for-1 split" /></Field>}
+          </div>
+          {split && <InlineHelp><b>Split ratio:</b> enter the number of new units received for each old unit. A 2-for-1 split is entered as <b>2</b>; a 1-for-10 reverse split is entered as <b>0.1</b>.</InlineHelp>}
+        </div>
+
+        <div className="form-section compact-section">
+          <h3>Account and source</h3>
+          <div className="field-grid dense-six">
+            <Field label="Asset Account / Custodian"><select value={draft.accountId ?? ''} onChange={(event) => { const account = accounts.find((candidate) => candidate.id === event.target.value); setDraft({ ...draft, accountId: event.target.value || undefined, exchange: account?.name ?? draft.exchange }); }}><option value="">Unassigned / legacy</option>{accounts.filter((account) => account.active).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.institution || pretty(account.type)}</option>)}</select></Field>
+            {draft.action === 'TRANSFER' && <Field label="Destination Account *"><select value={draft.toAccountId ?? ''} onChange={(event) => setDraft({ ...draft, toAccountId: event.target.value || undefined })}><option value="">Choose destination</option>{accounts.filter((account) => account.active && account.id !== draft.accountId).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></Field>}
+            <Field label="Statement"><select value={draft.statementId ?? ''} onChange={(event) => { const statement = statements.find((candidate) => candidate.id === event.target.value); setDraft({ ...draft, statementId: event.target.value || undefined, statementReference: statement?.reference ?? '' }); }}><option value="">No statement link</option>{statements.filter((statement) => !draft.accountId || statement.accountId === draft.accountId).sort((a,b) => b.statementDate.localeCompare(a.statementDate)).map((statement) => <option key={statement.id} value={statement.id}>{statement.statementDate} · {statement.reference}</option>)}</select></Field>
+            <Field label="Transaction Reference"><input value={draft.transactionReference ?? ''} onChange={(event) => setDraft({ ...draft, transactionReference: event.target.value })} /></Field>
+            <Field label="Broker / Exchange (optional)"><input value={draft.exchange ?? ''} onChange={(event) => setDraft({ ...draft, exchange: event.target.value })} /></Field>
+            <Field label="Wallet (optional)"><input value={draft.wallet ?? ''} onChange={(event) => setDraft({ ...draft, wallet: event.target.value })} /></Field>
+            <Field label="Statement Reference"><input value={draft.statementReference ?? ''} onChange={(event) => setDraft({ ...draft, statementReference: event.target.value })} /></Field>
+            <Field label="Notes"><input value={draft.notes ?? ''} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></Field>
+          </div>
+        </div>
+
+        <div className="form-actions">
+          <button type="button" className="button primary" onClick={add}>Add Transaction</button>
+          <button type="button" className="button secondary" onClick={() => setDraft(emptyTransaction(draft.currency))}>Clear Form</button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="table-toolbar">
+          <div>
+            <h2>Transaction register</h2>
+            <p>{filteredRows.length} of {rows.length} transaction(s) shown</p>
+          </div>
+          <div className="filter-row">
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search code, description, source..." />
+            <select value={actionFilter} onChange={(event) => setActionFilter(event.target.value)}><option value="ALL">All actions</option>{actions.map((action) => <option value={action} key={action}>{pretty(action)}</option>)}</select>
+            <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="ALL">All categories</option>{categories.map((category) => <option value={category} key={category}>{pretty(category)}</option>)}</select>
+            <button type="button" className={showColumnSettings ? 'button secondary small active-view-button' : 'button secondary small'} onClick={() => setShowColumnSettings((current) => !current)}>Columns · {visibleColumns.length}</button>
+          </div>
+        </div>
+
+        {showColumnSettings && (
+          <div className="column-settings-panel">
+            <div className="column-settings-heading">
+              <div>
+                <strong>Transaction register columns</strong>
+                <span>Choose what appears in the table. This only changes the view; no transaction data is removed.</span>
+              </div>
+              <div className="column-settings-actions">
+                <button type="button" className="button secondary small" onClick={() => setVisibleColumns([...defaultTransactionColumns])}>Default</button>
+                <button type="button" className="button secondary small" onClick={() => setVisibleColumns(transactionColumnOptions.map((option) => option.key))}>Show All</button>
+              </div>
+            </div>
+            <div className="column-checkbox-grid">
+              {transactionColumnOptions.map((option) => (
+                <label className="column-checkbox" key={option.key}>
+                  <input type="checkbox" checked={visibleColumns.includes(option.key)} onChange={() => toggleColumn(option.key)} />
+                  <span><b>{option.label}</b><small>{option.detail}</small></span>
+                </label>
+              ))}
+            </div>
+            <div className="column-default-note"><b>Default:</b> Date | Action | Category | Asset Code | Quantity | Price | Fees</div>
+          </div>
+        )}
+
+        <TransactionTable rows={filteredRows} visibleColumns={visibleColumns} onDelete={onDelete} onDuplicate={onDuplicate} accounts={accounts} statements={statements} />
+      </div>
+    </Page>
+  );
+}
+
+/** Spreadsheet import wizard with mandatory heading mapping, normalization, validation, and duplicate checks. */
+function Importer({
+  entity,
+  existing,
+  accounts,
+  statements,
+  onImport
+}: {
+  entity: EntityProfile;
+  existing: Transaction[];
+  accounts: AssetAccount[];
+  statements: StatementRecord[];
+  onImport: (rows: Transaction[]) => void;
+}) {
+  const [rawRows, setRawRows] = useState<ImportRow[]>([]);
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [mapping, setMapping] = useState<ImportMap>(blankMap);
+  const [confirmed, setConfirmed] = useState(false);
+  const [category, setCategory] = useState<AssetCategory>('SHARES');
+  const [fileName, setFileName] = useState('');
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [readError, setReadError] = useState('');
+
+  const normalizedRows = useMemo(
+    () => normalizeImportRows(rawRows, mapping, category, entity.currency, fileName, accounts, statements),
+    [rawRows, mapping, category, entity.currency, fileName, accounts, statements]
+  );
+  const rowErrors = useMemo(
+    () => normalizedRows.map((transaction) => validateTransaction(transaction)),
+    [normalizedRows]
+  );
+  const duplicateRows = useMemo(
+    () => new Set(findDuplicateTransactions(existing, normalizedRows)),
+    [existing, normalizedRows]
+  );
+  const validRows = normalizedRows.filter((_, index) => rowErrors[index].length === 0);
+  const errorCount = rowErrors.reduce((total, errors) => total + (errors.length > 0 ? 1 : 0), 0);
+  const requiredMapped = Boolean(mapping.date && mapping.action && mapping.shareCode && mapping.quantity);
+
+  async function chooseFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0];
+    if (!selected) return;
+    setReadError('');
