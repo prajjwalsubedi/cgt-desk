@@ -1,0 +1,250 @@
+    try {
+      const data = await selected.arrayBuffer();
+      const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) throw new Error('The workbook does not contain a worksheet.');
+      const worksheet = workbook.Sheets[firstSheetName];
+      const parsed = XLSX.utils.sheet_to_json<ImportRow>(worksheet, { defval: '' });
+      if (parsed.length === 0) throw new Error('The selected worksheet does not contain transaction rows.');
+      const foundHeaders = Object.keys(parsed[0]);
+      setFileName(selected.name);
+      setRawRows(parsed);
+      setHeaders(foundHeaders);
+      setMapping(autoMap(foundHeaders));
+      setConfirmed(false);
+      setStep(2);
+    } catch (error) {
+      setReadError(errorText(error));
+      setRawRows([]);
+      setHeaders([]);
+    }
+  }
+
+  function importValidatedRows() {
+    if (!confirmed || !requiredMapped || errorCount > 0 || duplicateRows.size > 0) return;
+    onImport(validRows);
+  }
+
+  return (
+    <Page>
+      <PageTitle title="Excel / CSV Import" subtitle="Every import follows three steps: choose the file, match headings, and review normalized transactions." />
+
+      <div className="import-steps">
+        <StepButton number="1" title="Choose file" active={step === 1} complete={rawRows.length > 0} onClick={() => setStep(1)} />
+        <StepButton number="2" title="Match headings" active={step === 2} complete={confirmed && requiredMapped} onClick={() => rawRows.length > 0 && setStep(2)} />
+        <StepButton number="3" title="Validate and import" active={step === 3} complete={false} onClick={() => rawRows.length > 0 && setStep(3)} />
+      </div>
+
+      {step === 1 && (
+        <div className="panel import-panel">
+          <PanelHeading title="Choose transaction file" subtitle="CGT Desk reads the first worksheet in XLSX or XLS files and supports standard CSV files." />
+          <div className="field-grid two">
+            <Field label="Default asset category">
+              <select value={category} onChange={(event) => setCategory(event.target.value as AssetCategory)}>
+                {categories.map((item) => <option key={item} value={item}>{pretty(item)}</option>)}
+              </select>
+            </Field>
+            <Field label="Excel or CSV file *">
+              <input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => void chooseFile(event)} />
+            </Field>
+          </div>
+          <InlineHelp><b>Share / Asset Code is mandatory.</b> The spreadsheet must contain a column that can be mapped to a ticker, symbol, coin, token, property code, or other unique asset code.</InlineHelp>
+          {readError && <Alert tone="error" title="Unable to read file" text={readError} />}
+          {rawRows.length > 0 && <button className="button primary" onClick={() => setStep(2)}>Continue to Heading Matching</button>}
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="panel import-panel">
+          <PanelHeading title="Match spreadsheet headings" subtitle="Automatic matches are suggestions only. Review every field and confirm the mapping before continuing." />
+          <div className="import-file-summary"><strong>{fileName}</strong><span>{rawRows.length} row(s) · {headers.length} heading(s)</span></div>
+          <div className="mapping-grid">
+            {(Object.keys(mapping) as FieldKey[]).map((field) => (
+              <label key={field} className={['date', 'action', 'shareCode', 'quantity'].includes(field) && !mapping[field] ? 'mapping-field missing' : 'mapping-field'}>
+                <span>{importLabels[field]}</span>
+                <select value={mapping[field]} onChange={(event) => { setMapping({ ...mapping, [field]: event.target.value }); setConfirmed(false); }}>
+                  <option value="">Not mapped</option>
+                  {headers.map((header) => <option key={header} value={header}>{header}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+
+          <div className="live-mapping-preview">
+            <div className="live-mapping-preview-heading">
+              <div>
+                <strong>Live mapped preview</strong>
+                <span>Changes instantly when any heading above is changed. Review the first {Math.min(10, normalizedRows.length)} row(s) before confirming the mapping.</span>
+              </div>
+              <span className="live-preview-badge">LIVE</span>
+            </div>
+            <ImportMappingPreview rows={normalizedRows.slice(0, 10)} errors={rowErrors.slice(0, 10)} mapping={mapping} />
+          </div>
+
+          <label className="confirmation-box">
+            <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+            <span><b>I reviewed every heading.</b> I confirm that dates, actions, mandatory asset codes, quantities, values, fees, and crypto swap fields are mapped correctly.</span>
+          </label>
+          <div className="form-actions">
+            <button className="button secondary" onClick={() => setStep(1)}>Back</button>
+            <button className="button primary" disabled={!confirmed || !requiredMapped} onClick={() => setStep(3)}>Review Normalized Transactions</button>
+          </div>
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="content-stack">
+          <div className="panel">
+            <PanelHeading title="Import validation summary" subtitle="The import remains blocked until required mappings, row validation, and duplicate review all pass." />
+            <div className="metric-grid compact">
+              <Metric title="Spreadsheet Rows" value={String(rawRows.length)} hint={fileName} />
+              <Metric title="Valid Rows" value={String(validRows.length)} hint="Ready to import" />
+              <Metric title="Rows with Errors" value={String(errorCount)} hint="Must be corrected" tone={errorCount > 0 ? 'danger' : 'normal'} />
+              <Metric title="Possible Duplicates" value={String(duplicateRows.size)} hint="Existing file comparison" tone={duplicateRows.size > 0 ? 'warning' : 'normal'} />
+            </div>
+            {errorCount > 0 && <Alert tone="error" title="Validation errors found" text="Review the normalized preview below. Use Back to Mapping to correct a heading; the live preview refreshes immediately without reloading the spreadsheet." />}
+            {duplicateRows.size > 0 && <Alert tone="warning" title="Possible duplicate transactions" text={[...duplicateRows].slice(0, 5).join(' · ')} />}
+          </div>
+
+          <div className="panel">
+            <PanelHeading title="Normalized transaction preview" subtitle={`Showing the first ${Math.min(25, normalizedRows.length)} normalized row(s), including validation results.`} />
+            <ImportReviewTable rows={normalizedRows.slice(0, 25)} errors={rowErrors.slice(0, 25)} />
+          </div>
+
+          <div className="sticky-action-bar">
+            <div><strong>{validRows.length} transaction(s) ready</strong><span>A pre-import backup will be created before the file changes.</span></div>
+            <div className="form-actions"><button className="button secondary" onClick={() => setStep(2)}>Back to Mapping</button><button className="button primary" disabled={!confirmed || !requiredMapped || errorCount > 0 || duplicateRows.size > 0} onClick={importValidatedRows}>Import Validated Transactions</button></div>
+          </div>
+        </div>
+      )}
+    </Page>
+  );
+}
+
+/** Bulk FY-end valuation editor for every open asset code on one screen. */
+function YearEndValues({ file, onSave }: { file: AppFile; onSave: (valuations: Valuation[]) => void }) {
+  const years = useMemo(() => availableYears(file.transactions, file.entity), [file.transactions, file.entity]);
+  const [year, setYear] = useState(years[0] ?? file.entity.taxYearLabel);
+  const [defaultSource, setDefaultSource] = useState('Year-end broker / exchange statement');
+  const [savedMessage, setSavedMessage] = useState('');
+  const range = useMemo(() => taxYearRange(year, file.entity), [year, file.entity]);
+  const calculation = useMemo(() => {
+    const matchingEnd = file.entity.country === 'UK' ? addDaysLocal(range.end, 30) : range.end;
+    return calculateMatchesSafe(file.transactions.filter((transaction) => transaction.date <= matchingEnd), file.entity.country);
+  }, [file.transactions, file.entity.country, range.end]);
+  const closingTransactions = useMemo(() => file.transactions.filter((transaction) => transaction.date <= range.end), [file.transactions, range.end]);
+  const closingMatches = useMemo(() => calculation.matches.filter((match) => match.sellDate <= range.end), [calculation.matches, range.end]);
+  const closingHoldings = useMemo(() => calculateHoldings(closingTransactions, closingMatches, file.valuations, range.end, file.accounts), [closingTransactions, closingMatches, file.valuations, range.end, file.accounts]);
+  const locations = useMemo(() => calculateAssetLocations(closingTransactions, file.accounts, range.end), [closingTransactions, file.accounts, range.end]);
+  const [drafts, setDrafts] = useState<Record<string, { price: number; totalValue: number; source: string; notes: string; accountId: string; statementId: string }>>({});
+
+  useEffect(() => {
+    const next: Record<string, { price: number; totalValue: number; source: string; notes: string; accountId: string; statementId: string }> = {};
+    for (const holding of closingHoldings) {
+      const exact = file.valuations.find((valuation) => valuation.date === range.end && valuation.shareCode.toUpperCase() === holding.code);
+      const position = locations.find((location) => location.code === holding.code);
+      const accountId = exact?.accountId || position?.accountId || '';
+      const statement = file.statements
+        .filter((candidate) => candidate.accountId === accountId && candidate.statementDate <= range.end)
+        .sort((a, b) => b.statementDate.localeCompare(a.statementDate))[0];
+      next[holding.code] = {
+        price: exact?.price ?? 0,
+        totalValue: exact?.totalValue ?? (exact?.price ? holding.quantity * exact.price : 0),
+        source: exact?.source ?? defaultSource,
+        notes: exact?.notes ?? '',
+        accountId,
+        statementId: exact?.statementId || statement?.id || ''
+      };
+    }
+    setDrafts(next);
+    setSavedMessage('');
+  }, [year, range.end, file.valuations, file.accounts, file.statements, closingHoldings.length]);
+
+  const valued = closingHoldings.filter((holding) => {
+    const row = drafts[holding.code];
+    return Boolean(row && (row.totalValue > 0 || row.price > 0));
+  }).length;
+
+  function updateRow(code: string, patch: Partial<{ price: number; totalValue: number; source: string; notes: string; accountId: string; statementId: string }>) {
+    setDrafts((current) => ({ ...current, [code]: { ...(current[code] ?? { price: 0, totalValue: 0, source: defaultSource, notes: '', accountId: '', statementId: '' }), ...patch } }));
+  }
+
+  function saveAll() {
+    const valuations: Valuation[] = [];
+    for (const holding of closingHoldings) {
+      const row = drafts[holding.code];
+      if (!row || (row.price <= 0 && row.totalValue <= 0)) continue;
+      const total = row.totalValue > 0 ? row.totalValue : holding.quantity * row.price;
+      const price = row.price > 0 ? row.price : (holding.quantity ? total / holding.quantity : 0);
+      valuations.push({
+        id: crypto.randomUUID(),
+        date: range.end,
+        shareCode: holding.code,
+        category: holding.category,
+        price,
+        totalValue: total,
+        currency: file.entity.currency,
+        source: row.source.trim() || defaultSource,
+        accountId: row.accountId || undefined,
+        statementId: row.statementId || undefined,
+        notes: row.notes.trim() || undefined
+      });
+    }
+    onSave(valuations);
+    setSavedMessage(`${valuations.length} year-end value(s) saved for ${range.end}.`);
+  }
+
+  return <Page>
+    <PageTitle title="Year-End Market Values" subtitle="Enter the year-end value for every Share / Asset Code on one screen. The selected financial year controls the exact valuation date used by reports." />
+    <div className="panel bulk-valuation-header">
+      <div className="field-grid four">
+        <Field label="Tax / Financial Year"><select value={year} onChange={(event) => setYear(event.target.value)}>{years.map((item) => <option key={item}>{item}</option>)}</select></Field>
+        <Field label="Year-End Date"><input value={range.end} readOnly /></Field>
+        <Field label="Default Source"><input value={defaultSource} onChange={(event) => setDefaultSource(event.target.value)} /></Field>
+        <Field label="Progress"><input value={`${valued} of ${closingHoldings.length} valued`} readOnly /></Field>
+      </div>
+      <div className="form-actions">
+        <button type="button" className="button secondary" onClick={() => setDrafts((current) => Object.fromEntries(Object.entries(current).map(([code, row]) => [code, { ...row, source: defaultSource }]))) }>Apply Source to All</button>
+        <button type="button" className="button primary" disabled={closingHoldings.length === 0 || valued === 0} onClick={saveAll}>Save All Year-End Values</button>
+      </div>
+      {savedMessage && <InlineHelp><b>{savedMessage}</b> Reports will use these values for the selected year end.</InlineHelp>}
+    </div>
+
+    <div className="panel">
+      <PanelHeading title="Bulk year-end valuation grid" subtitle="Enter unit price, total market value, or both. If only total value is entered, CGT Desk derives a unit price for the valuation record." />
+      {closingHoldings.length === 0 ? <EmptyState title="No open holdings" text="There are no open assets at this financial-year end." /> : <div className="table-wrap bulk-edit-table"><table>
+        <thead><tr><th>Status</th><th>Asset Code</th><th>Category</th><th>Where Held</th><th className="number">Quantity</th><th className="number">Cost Basis</th><th className="number">Unit Price</th><th className="number">Total Market Value</th><th className="number">Unrealized Gain/(Loss)</th><th>Account</th><th>Statement</th><th>Source / Notes</th></tr></thead>
+        <tbody>{closingHoldings.map((holding) => {
+          const row = drafts[holding.code] ?? { price: 0, totalValue: 0, source: defaultSource, notes: '', accountId: '', statementId: '' };
+          const positions = locations.filter((location) => location.code === holding.code);
+          const locationText = positions.length ? positions.map((position) => `${position.accountName}: ${num(position.quantity)}`).join(' · ') : 'Unassigned';
+          const total = row.totalValue > 0 ? row.totalValue : holding.quantity * row.price;
+          const statements = file.statements.filter((statement) => !row.accountId || statement.accountId === row.accountId).sort((a,b) => b.statementDate.localeCompare(a.statementDate));
+          return <tr key={holding.code} className={total > 0 ? '' : 'valuation-missing-row'}>
+            <td><StatusPill status={total > 0 ? 'Ready' : 'Missing'} good={total > 0} /></td>
+            <td><b>{holding.code}</b></td><td>{pretty(holding.category)}</td><td className="location-cell">{locationText}</td><td className="number">{num(holding.quantity)}</td><td className="number">{money(holding.costBasis, file.entity.currency)}</td>
+            <td className="number input-cell"><input aria-label={`${holding.code} unit price`} type="number" step="any" value={row.price || ''} onChange={(event) => { const price = numberInput(event.target.value); updateRow(holding.code, { price, totalValue: price > 0 ? holding.quantity * price : row.totalValue }); }} /></td>
+            <td className="number input-cell"><input aria-label={`${holding.code} total market value`} type="number" step="any" value={row.totalValue || ''} onChange={(event) => { const totalValue = numberInput(event.target.value); updateRow(holding.code, { totalValue, price: totalValue > 0 && holding.quantity ? totalValue / holding.quantity : row.price }); }} /></td>
+            <td className="number"><b>{money(total - holding.costBasis, file.entity.currency)}</b></td>
+            <td className="input-cell"><select value={row.accountId} onChange={(event) => updateRow(holding.code, { accountId: event.target.value, statementId: '' })}><option value="">Unassigned</option>{file.accounts.filter((account) => account.active).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></td>
+            <td className="input-cell"><select value={row.statementId} onChange={(event) => updateRow(holding.code, { statementId: event.target.value })}><option value="">No statement</option>{statements.map((statement) => <option key={statement.id} value={statement.id}>{statement.statementDate} · {statement.reference}</option>)}</select></td>
+            <td className="stacked-inputs"><input value={row.source} onChange={(event) => updateRow(holding.code, { source: event.target.value })} placeholder="Valuation source" /><input value={row.notes} onChange={(event) => updateRow(holding.code, { notes: event.target.value })} placeholder="Notes" /></td>
+          </tr>;
+        })}</tbody>
+      </table></div>}
+    </div>
+  </Page>;
+}
+
+/** Account/statement register used to prove where assets are held and support reconciliations. */
+function AccountsStatements({
+  file,
+  onAddAccount,
+  onAddStatement,
+  onAssignTransaction
+}: {
+  file: AppFile;
+  onAddAccount: (account: AssetAccount) => void;
+  onAddStatement: (statement: StatementRecord) => void;
+  onAssignTransaction: (transactionId: string, accountId: string, statementId: string) => void;
+}) {
