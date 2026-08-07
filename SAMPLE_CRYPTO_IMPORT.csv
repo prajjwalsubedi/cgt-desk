@@ -1,0 +1,6 @@
+Date,Action,Asset Code,Quantity,Price per Unit,Fair Market Value,Received Asset Code,Received Quantity,Fees,Currency,Wallet,Exchange,Transaction ID,Description
+2026-01-05,BUY,BTC,0.10,45000,4500,,,10,USD,,Coinbase,cb-001,Bitcoin purchase
+2026-03-10,SWAP,BTC,0.02,50000,1000,ETH,0.40,5,USD,Ledger,,0xswap01,Swap BTC for ETH
+2026-04-01,STAKING,ETH,0.015,3000,45,,,0,USD,Ledger,,0xreward01,ETH staking reward
+2026-05-15,AIRDROP,ARB,25,1.20,30,,,0,USD,MetaMask,,0xairdrop01,ARB airdrop
+2026-06-30,SELL,ETH,0.10,3500,350,,,4,USD,,Kraken,kr-002,ETH sale

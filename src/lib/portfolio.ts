@@ -135,6 +135,7 @@ export function calculateHoldings(
     .sort((left, right) => left.code.localeCompare(right.code));
 }
 
+
 export interface AssetLocationPosition {
   accountId: string;
   accountName: string;

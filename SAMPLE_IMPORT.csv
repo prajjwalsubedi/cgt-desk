@@ -1,0 +1,4 @@
+Date,Action,Category,Share Code,Description,Quantity,Price,Fees,Currency,Domestic
+2025-01-10,BUY,SHARES,AAPL,Apple Inc,100,150,10,USD,true
+2025-08-15,BUY,SHARES,AAPL,Apple Inc,50,180,10,USD,true
+2026-09-01,SELL,SHARES,AAPL,Apple Inc,120,220,15,USD,true

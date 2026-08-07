@@ -42,3 +42,14 @@ The installer output is configured for the `release` folder.
 This remains a development draft. Tax calculations must be validated before actual filing, especially U.S. wash sales and form mapping, UK complex pooling and corporate actions, Australian CGT discount / loss ordering, foreign currency tax rules, and real-estate exemptions.
 
 See `CHANGELOG-v0.8.md`, `REPORT-GENERATION-PLAN.md`, and `VALIDATION.md` for more detail.
+
+
+## GitHub Actions installers
+
+Every push to `main` runs tests and produces downloadable workflow artifacts:
+
+- Windows x64 NSIS `.exe`
+- macOS Intel `.dmg`
+- macOS Apple Silicon `.dmg`
+
+Pushing a version tag such as `v0.11.0` also creates a GitHub Release and attaches the generated installers. The CI builds are unsigned development builds until Windows code-signing and Apple Developer signing/notarization credentials are configured.
