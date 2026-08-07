@@ -1,4 +1,4 @@
-name: Assemble CGT Desk source
+name: Finalize CGT Desk v0.11 repository
 
 on:
   push:
@@ -6,36 +6,49 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
-  assemble:
-    if: contains(github.event.head_commit.message, '[assemble-source]')
+  finalize:
+    if: contains(github.event.head_commit.message, '[finalize-v011]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Assemble large source files
+      - name: Verify and extract clean source
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p src/lib
-          cat .source-text/App.tsx.part-* > src/App.tsx
-          cat .source-text/styles.css.part-* > src/styles.css
-          cat .source-text/reporting.ts.part-* > src/lib/reporting.ts
-          rm -rf .source-text .source-parts
+          cat .transport-v011/part-* > /tmp/cgt-desk-v0.11.b64
+          base64 --decode /tmp/cgt-desk-v0.11.b64 > /tmp/cgt-desk-v0.11.tar.xz
+          echo "39e187100f44410e8181808dbed3e43b52190aeda6333e2f71630dfad580c8e4  /tmp/cgt-desk-v0.11.tar.xz" | sha256sum --check
+          mkdir -p /tmp/cgt-clean
+          tar -xJf /tmp/cgt-desk-v0.11.tar.xz -C /tmp/cgt-clean
 
-      - name: Commit assembled source
+      - name: Replace temporary repository with clean project
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -a /tmp/cgt-clean/. .
+          test -f src/App.tsx
+          test -f src/styles.css
+          test -f src/lib/reporting.ts
+          test -f .github/workflows/build-desktop.yml
+          test -f package.json
+          if find . -maxdepth 2 \( -name '.transport-v011' -o -name '.source-text' -o -name '.source-parts' -o -name '.source-xz' -o -name '.upload-v011' \) | grep -q .; then
+            echo "Temporary upload files still exist"
+            exit 1
+          fi
+
+      - name: Commit clean source tree
         shell: bash
         run: |
           set -euo pipefail
           git config user.name "CGT Desk Automation"
           git config user.email "actions@users.noreply.github.com"
           git add -A
-          if git diff --cached --quiet; then
-            echo "No source changes to commit."
-            exit 0
-          fi
-          git commit -m "Assemble complete CGT Desk v0.11 source"
+          git commit -m "Import clean CGT Desk v0.11 source and desktop build workflow"
           git push
