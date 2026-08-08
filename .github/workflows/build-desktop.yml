@@ -6,12 +6,19 @@ on:
       - main
     tags:
       - 'v*'
+
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
 
 jobs:
+
+  # ============================================================
+  # TEST AND COMPILE
+  # ============================================================
+
   test:
     name: Test and compile
     runs-on: ubuntu-latest
@@ -34,6 +41,10 @@ jobs:
       - name: Compile application
         run: npm run build
 
+
+  # ============================================================
+  # WINDOWS
+  # ============================================================
 
   windows:
     name: Windows EXE
@@ -60,16 +71,27 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
-      - name: Upload Windows artifact
+      - name: Show Windows build files
+        shell: powershell
+        run: |
+          Write-Host "Windows release files:"
+          Get-ChildItem -Path release -Recurse
+
+      - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
           name: cgt-desk-windows-x64
           path: |
             release/*.exe
-            release/*.blockmap
+            release/*.exe.blockmap
             release/latest.yml
           if-no-files-found: error
+          retention-days: 7
 
+
+  # ============================================================
+  # MACOS
+  # ============================================================
 
   macos:
     name: macOS DMG
@@ -96,31 +118,60 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
-      - name: Upload macOS artifact
+      - name: Show macOS build files
+        shell: bash
+        run: |
+          echo "macOS release files:"
+          find release -maxdepth 2 -type f -print
+
+      - name: Upload macOS build
         uses: actions/upload-artifact@v4
         with:
           name: cgt-desk-macos-dmg
           path: |
             release/*.dmg
-            release/*.blockmap
+            release/*.dmg.blockmap
             release/latest-mac.yml
           if-no-files-found: error
+          retention-days: 7
 
+
+  # ============================================================
+  # PUBLIC RELEASE
+  #
+  # Runs ONLY when the workflow was triggered by a v* tag.
+  #
+  # Example:
+  # v0.12.0
+  # ============================================================
 
   release:
-    name: Publish public release
+    name: Publish to cgt-desk-updates
+
     if: startsWith(github.ref, 'refs/tags/v')
+
     needs:
       - windows
       - macos
+
     runs-on: ubuntu-latest
 
     steps:
+
+      # --------------------------------------------------------
+      # Download Windows build
+      # --------------------------------------------------------
+
       - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: cgt-desk-windows-x64
           path: release-assets/windows
+
+
+      # --------------------------------------------------------
+      # Download macOS build
+      # --------------------------------------------------------
 
       - name: Download macOS artifacts
         uses: actions/download-artifact@v4
@@ -128,9 +179,22 @@ jobs:
           name: cgt-desk-macos-dmg
           path: release-assets/macos
 
+
+      # --------------------------------------------------------
+      # Display what we are about to publish
+      # --------------------------------------------------------
+
       - name: Show release files
         shell: bash
         run: |
+          set -e
+
+          echo "========================================"
+          echo "CGT Desk Release"
+          echo "========================================"
+          echo "Tag: $GITHUB_REF_NAME"
+          echo ""
+
           echo "Windows files:"
           find release-assets/windows -type f -print
 
@@ -138,22 +202,67 @@ jobs:
           echo "macOS files:"
           find release-assets/macos -type f -print
 
-      - name: Publish to cgt-desk-updates
+
+      # --------------------------------------------------------
+      # Verify CGT_DESK variable exists
+      # --------------------------------------------------------
+
+      - name: Verify update repository token
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.CGT_UPDATES_TOKEN }}
+          GH_TOKEN: ${{ vars.CGT_DESK }}
+        run: |
+          set -e
+
+          if [ -z "$GH_TOKEN" ]; then
+            echo "ERROR: CGT_DESK GitHub Actions variable is empty."
+            echo ""
+            echo "Add it under:"
+            echo "cgt-desk -> Settings -> Secrets and variables -> Actions -> Variables"
+            echo ""
+            echo "Variable name:"
+            echo "CGT_DESK"
+            exit 1
+          fi
+
+          echo "CGT_DESK variable is available."
+
+          gh auth status
+
+
+      # --------------------------------------------------------
+      # Create or update the PUBLIC release
+      #
+      # This handles the error you previously had:
+      #
+      # "a release with the same tag name already exists"
+      #
+      # If the release already exists, it replaces the assets.
+      # If it does not exist, it creates it.
+      # --------------------------------------------------------
+
+      - name: Publish public CGT Desk release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ vars.CGT_DESK }}
         run: |
           set -e
 
           UPDATE_REPO="prajjwalsubedi/cgt-desk-updates"
           TAG="$GITHUB_REF_NAME"
 
-          echo "Publishing $TAG to $UPDATE_REPO"
+          echo "========================================"
+          echo "Publishing CGT Desk"
+          echo "========================================"
+          echo "Repository: $UPDATE_REPO"
+          echo "Tag:        $TAG"
+          echo ""
 
           if gh release view "$TAG" \
             --repo "$UPDATE_REPO" >/dev/null 2>&1; then
 
-            echo "Release already exists. Replacing assets."
+            echo "Release $TAG already exists."
+            echo "Replacing existing assets..."
 
             gh release upload "$TAG" \
               release-assets/windows/* \
@@ -161,30 +270,90 @@ jobs:
               --repo "$UPDATE_REPO" \
               --clobber
 
+            echo ""
+            echo "Existing release updated."
+
           else
 
-            echo "Creating new public release."
+            echo "Release $TAG does not exist."
+            echo "Creating public release..."
 
             gh release create "$TAG" \
               release-assets/windows/* \
               release-assets/macos/* \
               --repo "$UPDATE_REPO" \
               --title "CGT Desk $TAG" \
-              --generate-notes
+              --notes "CGT Desk $TAG desktop release for Windows and macOS."
+
+            echo ""
+            echo "Public release created."
 
           fi
 
-      - name: Verify public release
+
+      # --------------------------------------------------------
+      # Verify release
+      # --------------------------------------------------------
+
+      - name: Verify published release
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.CGT_UPDATES_TOKEN }}
+          GH_TOKEN: ${{ vars.CGT_DESK }}
         run: |
-          gh release view "$GITHUB_REF_NAME" \
-            --repo "prajjwalsubedi/cgt-desk-updates" \
-            --json tagName,name,url,assets \
+          set -e
+
+          UPDATE_REPO="prajjwalsubedi/cgt-desk-updates"
+          TAG="$GITHUB_REF_NAME"
+
+          echo "========================================"
+          echo "Published Release"
+          echo "========================================"
+
+          gh release view "$TAG" \
+            --repo "$UPDATE_REPO" \
+            --json tagName,name,url,isDraft,isPrerelease,assets \
             --jq '{
               tag: .tagName,
               name: .name,
               url: .url,
+              draft: .isDraft,
+              prerelease: .isPrerelease,
               assets: [.assets[].name]
             }'
+
+
+      # --------------------------------------------------------
+      # Verify latest-release API
+      #
+      # Your prajjwalsubedi.com.np website reads this API.
+      # --------------------------------------------------------
+
+      - name: Verify website release API
+        shell: bash
+        run: |
+          set -e
+
+          API_URL="https://api.github.com/repos/prajjwalsubedi/cgt-desk-updates/releases/latest"
+
+          echo "Checking:"
+          echo "$API_URL"
+          echo ""
+
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --header "Accept: application/vnd.github+json" \
+            "$API_URL" \
+            > latest-release.json
+
+          echo "Latest public release API is available."
+
+          echo ""
+          echo "Release tag:"
+          python3 -c "import json; d=json.load(open('latest-release.json')); print(d.get('tag_name'))"
+
+          echo ""
+          echo "Assets:"
+          python3 -c "import json; d=json.load(open('latest-release.json')); [print(a['name']) for a in d.get('assets', [])]"
