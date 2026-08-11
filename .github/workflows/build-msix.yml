@@ -80,7 +80,7 @@ jobs:
             ConvertTo-Json -Depth 10 |
             Set-Content -Path electron-builder-store.json -Encoding utf8
 
-          Write-Host "Store build configuration created:"
+          Write-Host "Generated Store configuration:"
           Get-Content electron-builder-store.json
 
       - name: Build unsigned Microsoft Store package
@@ -94,25 +94,24 @@ jobs:
             --publish never `
             --config electron-builder-store.json
 
-      - name: Show release files
+      - name: Show dist contents
         shell: pwsh
         run: |
-          Write-Host "Contents of release directory:"
+          Write-Host "Contents of dist directory:"
 
-          if (Test-Path release) {
-            Get-ChildItem release -Recurse |
-              Select-Object FullName, Length |
-              Format-Table -AutoSize
+          if (-not (Test-Path dist)) {
+            throw "The dist directory does not exist."
           }
-          else {
-            throw "The release directory does not exist."
-          }
+
+          Get-ChildItem dist -Recurse |
+            Select-Object FullName, Length |
+            Format-Table -AutoSize
 
       - name: Verify Microsoft Store package
         shell: pwsh
         run: |
           $packages = @(
-            Get-ChildItem release -Recurse -File |
+            Get-ChildItem dist -Recurse -File |
             Where-Object {
               $_.Extension -eq '.appx' -or
               $_.Extension -eq '.msix'
@@ -124,6 +123,7 @@ jobs:
           }
 
           Write-Host "Microsoft Store package created successfully:"
+
           $packages |
             Select-Object Name, FullName, Length |
             Format-Table -AutoSize
@@ -133,7 +133,7 @@ jobs:
         with:
           name: cgt-desk-microsoft-store-x64
           path: |
-            release/**/*.appx
-            release/**/*.msix
+            dist/*.appx
+            dist/*.msix
           if-no-files-found: error
           retention-days: 30
