@@ -1,9 +1,10 @@
 {
   "name": "cgt-desk-draft",
-  "version": "0.11.7",
+  "version": "0.12.0",
   "private": true,
   "author": "Prajjwal Subedi",
-  "description": "CGT Desk v0.11.7 compact desktop forms, live spreadsheet heading-mapping preview, configurable financial years, account/statement tracking, and detailed tax workpapers for US, UK, and Australia",
+  "description": "CGT Desk desktop capital-gains workpapers for the US, UK, and Australia",
+  "homepage": "https://prajjwalsubedi.com.np/cgt-desk",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on tcp:5173 file:dist-electron/main.js && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
@@ -11,6 +12,7 @@
     "start": "electron .",
     "test": "vitest run",
     "package:win": "npm run build && electron-builder --win nsis --publish never",
+    "package:msix": "npm run build && electron-builder --win appx --x64 --publish never",
     "package:mac": "npm run build && electron-builder --mac dmg --publish never"
   },
   "dependencies": {
@@ -41,6 +43,7 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "build/icon.png",
       "package.json"
     ],
     "directories": {
@@ -48,7 +51,18 @@
     },
     "win": {
       "target": "nsis",
+      "icon": "build/icon.ico",
       "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+    },
+    "appx": {
+      "applicationId": "CGTDesk",
+      "backgroundColor": "#0B1F3A",
+      "displayName": "CGT Desk",
+      "publisherDisplayName": "Prajjwal Subedi",
+      "identityName": "PrajjwalSubedi.CGTDesk",
+      "publisher": "CN=Prajjwal Subedi",
+      "showNameOnTiles": true,
+      "artifactName": "CGT-Desk-${version}-${arch}.msix"
     },
     "mac": {
       "target": "dmg",

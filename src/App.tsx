@@ -508,7 +508,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">CG</div>
+          <img className="brand-mark" src="/logo.png" alt="" />
           <div>
             <h1>CGT Desk</h1>
             <p>Capital gains workpapers</p>
@@ -704,7 +704,7 @@ function Setup({
     <div className="setup-page">
       <div className="setup-card">
         <div className="setup-header">
-          <div className="brand-mark large">CG</div>
+          <img className="brand-mark large" src="/logo.png" alt="" />
           <div>
             <p className="eyebrow">NEW ENTITY FILE</p>
             <h1>Create a CGT Desk file</h1>

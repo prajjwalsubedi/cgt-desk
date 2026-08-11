@@ -1,4 +1,4 @@
-# CGT Desk v0.11 Draft
+# CGT Desk v0.12
 
 CGT Desk is an offline-first Electron desktop draft for capital-gains tracking, investment workpapers, year-end holdings, tax reports, and source tracing for the United States, United Kingdom, and Australia.
 
@@ -37,6 +37,22 @@ npm run package:win
 
 The installer output is configured for the `release` folder.
 
+## Package for Microsoft Store
+
+The dedicated `.github/workflows/build-msix.yml` workflow builds an unsigned x64 MSIX artifact suitable for submission to Microsoft Partner Center. Before running it, set these repository variables to the exact values from the app identity page in Partner Center:
+
+- `MS_STORE_IDENTITY_NAME`
+- `MS_STORE_PUBLISHER`
+- `MS_STORE_PUBLISHER_DISPLAY_NAME`
+
+The workflow can be run manually or by pushing a version tag. For a local package using the fallback identity in `package.json`, run:
+
+```powershell
+npm run package:msix
+```
+
+The product homepage is `https://prajjwalsubedi.com.np/cgt-desk`. Microsoft Store applies its own trusted signature during certification; the CI artifact is intentionally unsigned.
+
 ## Important
 
 This remains a development draft. Tax calculations must be validated before actual filing, especially U.S. wash sales and form mapping, UK complex pooling and corporate actions, Australian CGT discount / loss ordering, foreign currency tax rules, and real-estate exemptions.
@@ -46,10 +62,12 @@ See `CHANGELOG-v0.8.md`, `REPORT-GENERATION-PLAN.md`, and `VALIDATION.md` for mo
 
 ## GitHub Actions installers
 
-Every push to `main` runs tests and produces downloadable workflow artifacts:
+Every push to `main` runs tests and produces the standard desktop installer artifacts:
 
 - Windows x64 NSIS `.exe`
 - macOS Intel `.dmg`
 - macOS Apple Silicon `.dmg`
+
+The separate Microsoft Store workflow runs manually or for version tags and produces the Windows x64 `.msix` artifact.
 
 Pushing a version tag such as `v0.11.0` also creates a GitHub Release and attaches the generated installers. The CI builds are unsigned development builds until Windows code-signing and Apple Developer signing/notarization credentials are configured.

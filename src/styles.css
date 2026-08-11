@@ -45,12 +45,9 @@ button { color: inherit; }
   width: 40px;
   height: 40px;
   flex: 0 0 auto;
-  display: grid;
-  place-items: center;
+  display: block;
   border-radius: 10px;
-  background: linear-gradient(145deg, #2563eb, #1d4ed8);
-  color: #fff;
-  font-weight: 850;
+  object-fit: contain;
   box-shadow: 0 8px 22px rgba(37, 99, 235, 0.28);
 }
 .brand-mark.large { width: 56px; height: 56px; border-radius: 14px; font-size: 19px; }
