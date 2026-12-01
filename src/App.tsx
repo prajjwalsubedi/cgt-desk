@@ -8,6 +8,7 @@
  */
 
 import Financial, {type FinancePage} from './Financial';
+import {newWorkpaper, type Workpaper} from './lib/financial';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import * as XLSX from 'xlsx';
@@ -22,7 +23,8 @@ import type {
   Reconciliation,
   StatementRecord,
   Transaction,
-  Valuation
+  Valuation,
+  InvestmentAsset
 } from './types';
 import {
   defaultFinancialYearEndMonth,
@@ -135,7 +137,9 @@ const defaultTransactionColumns: TransactionColumnKey[] = [
   'shareCode',
   'quantity',
   'price',
-  'fees'
+  'fees',
+  'location',
+  'statement'
 ];
 
 const transactionColumnOptions: { key: TransactionColumnKey; label: string; detail: string }[] = [
@@ -257,17 +261,8 @@ const navigationGroups: { title: string; tabs: { id: Tab; label: string; short: 
       { id: 'dashboard', label: 'Dashboard', short: 'DB' },
       { id: 'assets', label: 'Asset Ledger', short: 'AL' },
       { id: 'transactions', label: 'Transactions', short: 'TX' },
-      { id: 'import', label: 'Excel / CSV Import', short: 'IM' }
-    ]
-  },
-  {
-    title: 'Review',
-    tabs: [
-      { id: 'yearEndValues', label: 'Year-End Values', short: 'YE' },
-      { id: 'valuations', label: 'Valuation History', short: 'VH' },
-      { id: 'accounts', label: 'Accounts & Statements', short: 'AS' },
-      { id: 'reconcile', label: 'Reconciliation', short: 'RC' },
-      { id: 'documents', label: 'Documents', short: 'DC' }
+      { id: 'import', label: 'Excel / CSV Import', short: 'IM' },
+      { id: 'accounts', label: 'Accounts & Statements', short: 'AS' }
     ]
   },
   {
@@ -276,7 +271,6 @@ const navigationGroups: { title: string; tabs: { id: Tab; label: string; short: 
       {id:'loans',label:'Loan Schedules',short:'LN'},
       {id:'leases',label:'Lease Schedules',short:'LS'},
       {id:'fixedAssets',label:'Fixed Asset Register',short:'FA'},
-      {id:'depreciation',label:'Depreciation Schedules',short:'DP'},
       {id:'financialReports',label:'Financial Reports',short:'FR'},
       {id:'financial',label:'Other Calculators',short:'FW'}
     ]
@@ -309,6 +303,7 @@ export default function App() {
   const [file, setFile] = useState<AppFile | null>(null);
   const [filePath, setFilePath] = useState('');
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [financialTarget,setFinancialTarget]=useState<{id:string;mode:'edit'|'report'}|undefined>(undefined);
   const [message, setMessage] = useState<AppMessage>({ text: 'Ready', tone: 'info' });
   const [dirty, setDirty] = useState(false);
   const [draft, setDraft] = useState<Transaction>(emptyTransaction());
@@ -360,6 +355,8 @@ export default function App() {
       statements: [],
       documents: [],
       reconciliations: [],
+      financialWorkpapers: [],
+      investmentAssets: [],
       createdAt: now,
       updatedAt: now
     };
@@ -405,6 +402,7 @@ export default function App() {
         documents: raw.documents ?? [],
         reconciliations: raw.reconciliations ?? [],
         financialWorkpapers: raw.financialWorkpapers ?? [],
+        investmentAssets: raw.investmentAssets ?? [],
         createdAt: raw.createdAt ?? new Date().toISOString(),
         updatedAt: raw.updatedAt ?? new Date().toISOString()
       };
@@ -461,6 +459,8 @@ export default function App() {
 
   function addTransaction() {
     const errors = validateTransaction(draft);
+    if(draft.statementId&&!file?.statements.some(s=>s.id===draft.statementId&&s.accountId===draft.accountId))errors.push('The selected statement must belong to the selected account.');
+    if(draft.accountId&&!file?.accounts.some(a=>a.id===draft.accountId))errors.push('The selected asset account no longer exists.');
     if (errors.length > 0) {
       setMessage({ text: errors.join(' '), tone: 'error' });
       return;
@@ -543,7 +543,7 @@ export default function App() {
                 <button
                   type="button"
                   className={tab === item.id ? 'nav-button active' : 'nav-button'}
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {setFinancialTarget(undefined);setTab(item.id)}}
                   key={item.id}
                 >
                   <span className="nav-icon">{item.short}</span>
@@ -588,6 +588,12 @@ export default function App() {
         {tab === 'assets' && (
           <Assets
             holdings={holdings}
+            investmentAssets={file.investmentAssets??[]}
+            fixedAssets={(file.financialWorkpapers??[]).filter(p=>p.kind==='depreciation'||p.kind==='rental')}
+            onAddInvestment={(asset)=>change(current=>({...current,investmentAssets:[...(current.investmentAssets??[]),asset]}))}
+            onAddFixed={(kind)=>{const p=newWorkpaper(kind,crypto.randomUUID());p.name='';change(current=>({...current,financialWorkpapers:[...(current.financialWorkpapers??[]),p]}));setFinancialTarget({id:p.id,mode:'edit'});setTab('fixedAssets')}}
+            onOpenFixed={(id,mode)=>{setFinancialTarget({id,mode});setTab('fixedAssets')}}
+            onAssetTransaction={(code,category,description)=>{setDraft({...emptyTransaction(file.entity.currency),shareCode:code,category,description});setTab('transactions')}}
             transactions={file.transactions}
             matches={calculation.matches}
             currency={file.entity.currency}
@@ -607,6 +613,10 @@ export default function App() {
             onDuplicate={duplicateTransaction}
             accounts={file.accounts}
             statements={file.statements}
+            investmentAssets={file.investmentAssets??[]}
+            onAddAccount={(account)=>change(current=>({...current,accounts:[...current.accounts,account]}))}
+            onAddStatement={(statement)=>change(current=>({...current,statements:[...current.statements,statement]}))}
+            entity={file.entity}
           />
         )}
         {tab === 'import' && (
@@ -660,7 +670,7 @@ export default function App() {
           />
         )}
         {tab === 'reports' && <Reports file={file} onTrace={setTrace} />}
-        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={filePath + tab} page={tab} file={file} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
+        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={filePath + tab + (financialTarget?.id||'')} initialTarget={financialTarget} page={tab} file={file} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
         {tab === 'preferences' && (
           <Preferences
             entity={file.entity}
@@ -951,8 +961,8 @@ function Dashboard({
           <PanelHeading title="Quick actions" subtitle="Continue with the most common workflow steps." />
           <div className="quick-actions">
             <QuickAction title="Import transactions" text="Match every Excel or CSV heading before importing." code="01" onClick={() => onNavigate('import')} />
-            <QuickAction title="Enter year-end values" text="Add share prices, crypto values, or property valuations." code="02" onClick={() => onNavigate('valuations')} />
-            <QuickAction title="Reconcile balances" text="Compare CGT Desk quantities and values with statements." code="03" onClick={() => onNavigate('reconcile')} />
+            <QuickAction title="Fixed asset register" text="Add assets and generate depreciation schedules." code="02" onClick={() => onNavigate('fixedAssets')} />
+            <QuickAction title="Accounts & statements" text="Create accounts and link source statements." code="03" onClick={() => onNavigate('accounts')} />
             <QuickAction title="Generate reports" text="Build, preview, trace, and export a report package." code="04" onClick={() => onNavigate('reports')} />
           </div>
         </div>
@@ -964,6 +974,12 @@ function Dashboard({
 /** Asset Ledger showing holdings, source transactions, lots, locations, and statements by mandatory asset code. */
 function Assets({
   holdings,
+  investmentAssets,
+  fixedAssets,
+  onAddInvestment,
+  onAddFixed,
+  onOpenFixed,
+  onAssetTransaction,
   transactions,
   matches,
   currency,
@@ -973,6 +989,12 @@ function Assets({
   onTrace
 }: {
   holdings: Holding[];
+  investmentAssets:InvestmentAsset[];
+  fixedAssets:Workpaper[];
+  onAddInvestment:(asset:InvestmentAsset)=>void;
+  onAddFixed:(kind:'depreciation'|'rental')=>void;
+  onOpenFixed:(id:string,mode:'edit'|'report')=>void;
+  onAssetTransaction:(code:string,category:AssetCategory,description:string)=>void;
   transactions: Transaction[];
   matches: LotMatch[];
   currency: string;
@@ -982,15 +1004,23 @@ function Assets({
   onTrace: (trace: Trace) => void;
 }) {
   const [selectedCode, setSelectedCode] = useState('');
+  const [adding,setAdding]=useState(false);
+  const [assetKind,setAssetKind]=useState<'investment'|'depreciation'|'rental'>('investment');
+  const [newCode,setNewCode]=useState('');const [newName,setNewName]=useState('');const [newCategory,setNewCategory]=useState<AssetCategory>('SHARES');
+  const [assetError,setAssetError]=useState('');
   const [search, setSearch] = useState('');
+  const registered=investmentAssets.filter(a=>!holdings.some(h=>h.code===a.code)&&(`${a.code} ${a.name}`).toLowerCase().includes(search.toLowerCase()));
+  const activeRegistered=registered.find(a=>a.code===selectedCode);
   const filtered = holdings.filter((holding) => holding.code.toLowerCase().includes(search.toLowerCase()));
-  const selected = holdings.find((holding) => holding.code === selectedCode) ?? filtered[0];
+  const selected = activeRegistered?undefined:holdings.find((holding) => holding.code === selectedCode) ?? filtered[0];
   const locations = useMemo(() => calculateAssetLocations(transactions, accounts), [transactions, accounts]);
   const selectedLocations = selected ? locations.filter((location) => location.code === selected.code) : [];
 
   return (
     <Page>
-      <PageTitle title="Asset Ledger" subtitle="Select an asset code to review its balance, valuations, transactions, disposal matches, and source history." />
+      <PageTitle title="Asset Ledger" subtitle="Register investments and fixed assets, then review their transactions or depreciation." action={<button className="button primary" onClick={()=>{setAdding(v=>!v);setAssetError('')}}>Add Asset</button>} />
+      {adding&&<div className="panel form-panel"><PanelHeading title="Add asset" subtitle="Investment assets use the transaction ledger. Fixed assets use the shared depreciation register."/><div className="field-grid four"><Field label="Asset type"><select value={assetKind} onChange={e=>setAssetKind(e.target.value as typeof assetKind)}><option value="investment">Investment / capital gains asset</option><option value="depreciation">Fixed asset</option><option value="rental">Rental property</option></select></Field>{assetKind==='investment'&&<><Field label="Asset code *"><input value={newCode} onChange={e=>setNewCode(e.target.value.toUpperCase())}/></Field><Field label="Asset name *"><input value={newName} onChange={e=>setNewName(e.target.value)}/></Field><Field label="Category"><select value={newCategory} onChange={e=>setNewCategory(e.target.value as AssetCategory)}>{categories.map(c=><option key={c} value={c}>{pretty(c)}</option>)}</select></Field></>}</div>{assetError&&<p role="alert">{assetError}</p>}<div className="form-actions"><button className="button primary" onClick={()=>{if(assetKind!=='investment'){onAddFixed(assetKind);return}const code=newCode.trim().toUpperCase();if(!code||!newName.trim()){setAssetError('Enter an asset code and name.');return}if(investmentAssets.some(a=>a.code===code)||holdings.some(h=>h.code===code)||transactions.some(t=>t.shareCode===code)){setAssetError('This asset code already exists.');return}onAddInvestment({code,name:newName.trim(),category:newCategory});setSelectedCode(code);setAdding(false);setNewCode('');setNewName('');setSearch('');setAssetError('')}}>{assetKind==='investment'?'Save Asset':'Continue to Fixed Asset Register'}</button><button className="button secondary" onClick={()=>setAdding(false)}>Cancel</button></div></div>}
+      <div className="panel"><PanelHeading title="Fixed assets" subtitle="Same records as the Fixed Asset Register. Open an asset or its depreciation report directly."/><div className="finance-toolbar"><button className="button secondary" onClick={()=>onAddFixed('depreciation')}>Add Fixed Asset</button></div>{fixedAssets.length?<div className="table-wrap"><table><thead><tr><th>Asset</th><th>Reference</th><th>Cost</th><th>Actions</th></tr></thead><tbody>{fixedAssets.map(p=><tr key={p.id}><td>{p.name||'Untitled'}</td><td>{p.reference||''}</td><td className="number">{money(Number(p.inputs.cost)||0,currency)}</td><td><button className="button secondary small" onClick={()=>onOpenFixed(p.id,'edit')}>Open</button> <button className="button primary small" onClick={()=>onOpenFixed(p.id,'report')}>Depreciation Report</button></td></tr>)}</tbody></table></div>:<p>No fixed assets registered.</p>}</div>
       <div className="workspace-split">
         <div className="panel asset-list-panel">
           <Field label="Find asset">
@@ -1008,12 +1038,13 @@ function Assets({
                 <b>{num(holding.quantity)}</b>
               </button>
             ))}
-            {filtered.length === 0 && <EmptyState title="No matching assets" text="Change the search or add a transaction with a mandatory asset code." />}
+            {registered.map(a=><button key={a.code} className={activeRegistered?.code===a.code?'record-card selected':'record-card'} onClick={()=>setSelectedCode(a.code)}><div><strong>{a.code}</strong><span>{a.name} · {pretty(a.category)}</span></div><b>0</b></button>)}
+            {filtered.length === 0 && registered.length===0 && <EmptyState title="No matching assets" text="Change the search or add a transaction with a mandatory asset code." />}
           </div>
         </div>
 
         <div className="content-stack">
-          {selected ? (
+          {activeRegistered?<div className="panel"><h2>{activeRegistered.name}</h2><p>{activeRegistered.code} · {pretty(activeRegistered.category)}</p><p>No transactions yet.</p><button className="button primary" onClick={()=>onAssetTransaction(activeRegistered.code,activeRegistered.category,activeRegistered.name)}>Add Transaction</button></div>:selected ? (
             <>
               <div className="panel asset-header-panel">
                 <div className="asset-heading">
@@ -1043,7 +1074,7 @@ function Assets({
 
               <div className="panel">
                 <PanelHeading title="Transaction history" subtitle="All manual and imported activity linked to this asset code." />
-                <TransactionTable rows={transactions.filter((transaction) => transaction.shareCode === selected.code || transaction.relatedAssetCode === selected.code)} visibleColumns={['date', 'action', 'category', 'shareCode', 'description', 'quantity', 'price', 'fees', 'location', 'source']} />
+                <TransactionTable rows={transactions.filter((transaction) => transaction.shareCode === selected.code || transaction.relatedAssetCode === selected.code)} visibleColumns={['date', 'action', 'category', 'shareCode', 'description', 'quantity', 'price', 'fees', 'location', 'statement', 'source']} accounts={accounts} statements={statements} />
               </div>
 
               <div className="panel">
@@ -1069,7 +1100,11 @@ function Transactions({
   onDelete,
   onDuplicate,
   accounts,
-  statements
+  statements,
+  investmentAssets,
+  entity,
+  onAddAccount,
+  onAddStatement
 }: {
   rows: Transaction[];
   draft: Transaction;
@@ -1079,12 +1114,19 @@ function Transactions({
   onDuplicate: (transaction: Transaction) => void;
   accounts: AssetAccount[];
   statements: StatementRecord[];
+  investmentAssets:InvestmentAsset[];
+  entity:EntityProfile;
+  onAddAccount:(account:AssetAccount)=>void;
+  onAddStatement:(statement:StatementRecord)=>void;
 }) {
   const [search, setSearch] = useState('');
+  const [newAccount,setNewAccount]=useState(false);const [newStatement,setNewStatement]=useState(false);
+  const [accountName,setAccountName]=useState('');const [accountType,setAccountType]=useState<AssetAccount['type']>('BROKERAGE');const [institution,setInstitution]=useState('');
+  const [statementName,setStatementName]=useState('');const [statementDate,setStatementDate]=useState(new Date().toISOString().slice(0,10));
   const [actionFilter, setActionFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [showColumnSettings, setShowColumnSettings] = useState(false);
-  const [visibleColumns, setVisibleColumns] = useState<TransactionColumnKey[]>(loadTransactionRegisterColumns);
+  const [visibleColumns, setVisibleColumns] = useState<TransactionColumnKey[]>(()=>{const saved=loadTransactionRegisterColumns();return Array.from(new Set([...saved,'location','statement'] as TransactionColumnKey[]))});
 
   // Persist only the register layout in browser storage. Transaction records
   // remain untouched inside the .cgtdesk entity file.
@@ -1115,7 +1157,7 @@ function Transactions({
   const returnOfCapital = draft.action === 'RETURN_OF_CAPITAL';
 
   const filteredRows = rows.filter((transaction) => {
-    const text = `${transaction.shareCode} ${transaction.description} ${transaction.transactionReference ?? ''} ${transaction.source ?? ''}`.toLowerCase();
+    const text = `${transaction.shareCode} ${transaction.description} ${transaction.transactionReference ?? ''} ${transaction.source ?? ''} ${accounts.find(a=>a.id===transaction.accountId)?.name??''} ${statements.find(s=>s.id===transaction.statementId)?.reference??''}`.toLowerCase();
     if (search && !text.includes(search.toLowerCase())) return false;
     if (actionFilter !== 'ALL' && transaction.action !== actionFilter) return false;
     if (categoryFilter !== 'ALL' && transaction.category !== categoryFilter) return false;
@@ -1135,7 +1177,7 @@ function Transactions({
             <Field label="Settlement Date"><input type="date" value={draft.settlementDate ?? ''} onChange={(event) => setDraft({ ...draft, settlementDate: event.target.value })} /></Field>
             <Field label="Action *"><select value={draft.action} onChange={(event) => setDraft({ ...draft, action: event.target.value as Transaction['action'] })}>{actions.map((action) => <option key={action} value={action}>{pretty(action)}</option>)}</select></Field>
             <Field label="Asset Category *"><select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value as AssetCategory })}>{categories.map((category) => <option key={category} value={category}>{pretty(category)}</option>)}</select></Field>
-            <Field label="Share / Asset Code *"><input value={draft.shareCode} onChange={(event) => setDraft({ ...draft, shareCode: event.target.value.toUpperCase() })} placeholder="AAPL, BTC, PROPERTY-001" /></Field>
+            <Field label="Share / Asset Code *"><input list="registered-asset-codes" value={draft.shareCode} onChange={(event) => {const code=event.target.value.toUpperCase();const asset=investmentAssets.find(a=>a.code===code);setDraft({...draft,shareCode:code,...(asset?{category:asset.category,description:asset.name}:{})})}} placeholder="AAPL, BTC, PROPERTY-001" /><datalist id="registered-asset-codes">{investmentAssets.map(a=><option key={a.code} value={a.code}>{a.name}</option>)}</datalist></Field>
             <Field label="Description" wide><input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="Company, token, property, or transaction description" /></Field>
             <Field label="Domestic / International"><select value={draft.domestic ? 'DOMESTIC' : 'INTERNATIONAL'} onChange={(event) => setDraft({ ...draft, domestic: event.target.value === 'DOMESTIC' })}><option value="DOMESTIC">Domestic</option><option value="INTERNATIONAL">International</option></select></Field>
           </div>
@@ -1156,11 +1198,14 @@ function Transactions({
         </div>
 
         <div className="form-section compact-section">
-          <h3>Account and source</h3>
+          <h3>Asset Account and Statement</h3>
+          <div className="form-actions"><button className="button secondary" onClick={()=>{setNewAccount(v=>!v);setNewStatement(false)}}>Add Asset Account</button><button className="button secondary" disabled={!draft.accountId} onClick={()=>{setNewStatement(v=>!v);setNewAccount(false)}}>Add Statement</button></div>
+          {newAccount&&<div className="field-grid four"><Field label="Account name *"><input value={accountName} onChange={e=>setAccountName(e.target.value)}/></Field><Field label="Account type"><select value={accountType} onChange={e=>setAccountType(e.target.value as AssetAccount['type'])}>{(['BROKERAGE','CRYPTO_EXCHANGE','WALLET','PROPERTY','CUSTODIAN','BANK','OTHER'] as const).map(t=><option key={t} value={t}>{pretty(t)}</option>)}</select></Field><Field label="Institution"><input value={institution} onChange={e=>setInstitution(e.target.value)}/></Field><button className="button primary" disabled={!accountName.trim()} onClick={()=>{const account:AssetAccount={id:crypto.randomUUID(),name:accountName.trim(),type:accountType,institution,country:countryName(entity.country),currency:entity.currency,active:true};onAddAccount(account);setDraft({...draft,accountId:account.id,exchange:account.name,statementId:undefined,statementReference:'',toAccountId:undefined});setNewAccount(false);setAccountName('');setInstitution('')}}>Save Account</button></div>}
+          {newStatement&&draft.accountId&&<div className="field-grid four"><Field label="Statement reference *"><input value={statementName} onChange={e=>setStatementName(e.target.value)}/></Field><Field label="Statement date *"><input type="date" value={statementDate} onChange={e=>setStatementDate(e.target.value)}/></Field><button className="button primary" disabled={!statementName.trim()||!statementDate} onClick={()=>{const statement:StatementRecord={id:crypto.randomUUID(),accountId:draft.accountId!,statementDate,reference:statementName.trim()};onAddStatement(statement);setDraft({...draft,statementId:statement.id,statementReference:statement.reference});setNewStatement(false);setStatementName('')}}>Save Statement</button></div>}
           <div className="field-grid dense-six">
-            <Field label="Asset Account / Custodian"><select value={draft.accountId ?? ''} onChange={(event) => { const account = accounts.find((candidate) => candidate.id === event.target.value); setDraft({ ...draft, accountId: event.target.value || undefined, exchange: account?.name ?? draft.exchange }); }}><option value="">Unassigned / legacy</option>{accounts.filter((account) => account.active).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.institution || pretty(account.type)}</option>)}</select></Field>
+            <Field label="Asset Account / Custodian"><select value={draft.accountId ?? ''} onChange={(event) => { const account = accounts.find((candidate) => candidate.id === event.target.value); setDraft({ ...draft, accountId: event.target.value || undefined, exchange: account?.name ?? '', statementId:undefined,statementReference:'',toAccountId:draft.toAccountId===event.target.value?undefined:draft.toAccountId });setNewStatement(false); }}><option value="">Unassigned / legacy</option>{accounts.filter((account) => account.active).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.institution || pretty(account.type)}</option>)}</select></Field>
             {draft.action === 'TRANSFER' && <Field label="Destination Account *"><select value={draft.toAccountId ?? ''} onChange={(event) => setDraft({ ...draft, toAccountId: event.target.value || undefined })}><option value="">Choose destination</option>{accounts.filter((account) => account.active && account.id !== draft.accountId).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></Field>}
-            <Field label="Statement"><select value={draft.statementId ?? ''} onChange={(event) => { const statement = statements.find((candidate) => candidate.id === event.target.value); setDraft({ ...draft, statementId: event.target.value || undefined, statementReference: statement?.reference ?? '' }); }}><option value="">No statement link</option>{statements.filter((statement) => !draft.accountId || statement.accountId === draft.accountId).sort((a,b) => b.statementDate.localeCompare(a.statementDate)).map((statement) => <option key={statement.id} value={statement.id}>{statement.statementDate} · {statement.reference}</option>)}</select></Field>
+            <Field label="Linked Statement"><select disabled={!draft.accountId} value={draft.statementId ?? ''} onChange={(event) => { const statement = statements.find((candidate) => candidate.id === event.target.value); setDraft({ ...draft, statementId: event.target.value || undefined, statementReference: statement?.reference ?? '' }); }}><option value="">No statement link</option>{statements.filter((statement) => statement.accountId === draft.accountId).sort((a,b) => b.statementDate.localeCompare(a.statementDate)).map((statement) => <option key={statement.id} value={statement.id}>{statement.statementDate} · {statement.reference}</option>)}</select></Field>
             <Field label="Transaction Reference"><input value={draft.transactionReference ?? ''} onChange={(event) => setDraft({ ...draft, transactionReference: event.target.value })} /></Field>
             <Field label="Broker / Exchange (optional)"><input value={draft.exchange ?? ''} onChange={(event) => setDraft({ ...draft, exchange: event.target.value })} /></Field>
             <Field label="Wallet (optional)"><input value={draft.wallet ?? ''} onChange={(event) => setDraft({ ...draft, wallet: event.target.value })} /></Field>
@@ -1209,7 +1254,7 @@ function Transactions({
                 </label>
               ))}
             </div>
-            <div className="column-default-note"><b>Default:</b> Date | Action | Category | Asset Code | Quantity | Price | Fees</div>
+            <div className="column-default-note"><b>Default:</b> Date | Action | Category | Asset Code | Quantity | Price | Fees | Account | Statement</div>
           </div>
         )}
 

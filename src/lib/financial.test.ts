@@ -1,8 +1,9 @@
 import {describe,it,expect} from 'vitest';
 import {calculate,newWorkpaper,modules,type Kind} from './financial';
-function run(kind:Kind,inputs:Record<string,string>={}){const p=newWorkpaper(kind,'test');return calculate({...p,inputs:{...p.inputs,...inputs}})}
+function run(kind:Kind,inputs:Record<string,string>={}){const p=newWorkpaper(kind,'test',true);return calculate({...p,inputs:{...p.inputs,...inputs}})}
 describe('financial workpaper calculations',()=>{
- it('creates and computes every default module',()=>{for(const k of Object.keys(modules) as Kind[])expect(Object.values(run(k).summary).every(Number.isFinite)).toBe(true)});
+ it('new records contain no sample financial amounts',()=>{for(const k of Object.keys(modules) as Kind[]){const p=newWorkpaper(k,'new');expect(p.name).toBe('');for(const f of modules[k].fields.filter(f=>!f.options&&!f.multiline&&f.key!=='start'&&f.key!=='custom'&&f.key!=='payment'&&f.key!=='yield'))expect(p.inputs[f.key]).toBe('0')}});
+ it('creates and computes every example module',()=>{for(const k of Object.keys(modules) as Kind[])expect(Object.values(run(k).summary).every(Number.isFinite)).toBe(true)});
  it('amortizes a standard loan',()=>{const a=run('loan');expect(a.summary['Regular payment']).toBeCloseTo(1956.61,2);expect(a.summary['Ending balance / balloon']).toBeCloseTo(0,2)});
  it('handles zero interest and a balloon',()=>{const a=run('loan',{principal:'10000',rate:'0',periods:'10',balloon:'2000'});expect(a.summary['Regular payment']).toBe(800);expect(a.summary['Ending balance / balloon']).toBe(2000)});
  it('handles dated advances, extra payments and rate changes',()=>{const a=run('loan',{principal:'10000',rate:'0',periods:'12',events:'2026-02-01,advance,1000\n2026-03-15,extra,500\n2026-04-01,rate,5'});expect(a.summary['Additional advances']).toBe(1000);expect(a.summary['Ending balance / balloon']).toBeCloseTo(0,2)});

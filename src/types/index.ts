@@ -7,6 +7,8 @@
 
 export type Country = 'US' | 'UK' | 'AU';
 export type AssetCategory = 'SHARES' | 'CRYPTO' | 'REAL_ESTATE' | 'OTHER';
+/** Investment identity can exist before its first transaction. */
+export interface InvestmentAsset {code:string;name:string;category:AssetCategory}
 export type Action =
   | 'BUY'
   | 'SELL'
@@ -163,6 +165,7 @@ export interface LotMatch {
 export interface AppFile {
   /** Optional for compatibility with older entity files. */
   financialWorkpapers?: import('../lib/financial').Workpaper[];
+  investmentAssets?:InvestmentAsset[];
   version: 6;
   entity: EntityProfile;
   transactions: Transaction[];

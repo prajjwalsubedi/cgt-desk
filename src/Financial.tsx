@@ -26,17 +26,17 @@ function ScheduleTable({cols,rows,totals={}}:{cols:string[];rows:Row[];totals?:R
  return <div className="finance-table"><table><thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{cols.map(c=><td key={c}>{numberFmt(c,row[c])}</td>)}</tr>)}</tbody>{Object.keys(totals).length>0&&<tfoot><tr>{cols.map((c,i)=><td key={c}>{i===0?'Total':c in totals?fmt(totals[c]):''}</td>)}</tr></tfoot>}</table></div>;
 }
 const reportCss='@page{size:A4 landscape;margin:12mm}body{font:11px Arial;color:#182235}h1{font-size:20px;margin-bottom:4px}h2{font-size:14px;margin-top:18px}h3{font-size:12px}table{width:100%;border-collapse:collapse;margin:8px 0 18px}thead{display:table-header-group}th,td{padding:5px 7px;text-align:right;border-bottom:1px solid #dce2e8}th{background:#e9edf2;font-weight:bold}th:first-child,td:first-child{text-align:left}tfoot td{font-weight:bold;border-top:1px solid #182235;border-bottom:3px double #182235}tr{break-inside:avoid}.notes{white-space:pre-wrap}.item{break-before:page}.item:first-of-type{break-before:auto}';
-export default function Financial({file,onChange,page}:{file:AppFile;onChange:(rows:Workpaper[])=>void;page:FinancePage}){
+export default function Financial({file,onChange,page,initialTarget}:{file:AppFile;onChange:(rows:Workpaper[])=>void;page:FinancePage;initialTarget?:{id:string;mode:'edit'|'report'}}){
  const all=file.financialWorkpapers||[];
  const [kind,setKind]=useState<Kind>(kinds[page][0]);
- const [selected,setSelected]=useState('');
- const [view,setView]=useState<'register'|'edit'|'report'>(page==='financialReports'?'report':'register');
+ const [selected,setSelected]=useState(initialTarget?.id||'');
+ const [view,setView]=useState<'register'|'edit'|'report'>(initialTarget?.mode||(page==='financialReports'?'report':'register'));
  const [period,setPeriod]=useState<Period>({mode:'all',year:new Date().getFullYear(),from:new Date().getFullYear()+'-01-01',to:new Date().getFullYear()+'-12-31'});
  const [basis,setBasis]=useState<Basis>('saved');
  const [search,setSearch]=useState('');
  const [msg,setMsg]=useState('');
  const [reportType,setReportType]=useState<'all'|Kind>('all');
- const [scope,setScope]=useState<'individual'|'all'>(page==='financialReports'?'all':'individual');
+ const [scope,setScope]=useState<'individual'|'all'>(initialTarget?'individual':page==='financialReports'?'all':'individual');
  const [detail,setDetail]=useState<'detail'|'summary'>('detail');
  const [busy,setBusy]=useState(false);
  const visible=all.filter(p=>kinds[page].includes(p.kind));
@@ -46,11 +46,11 @@ export default function Financial({file,onChange,page}:{file:AppFile;onChange:(r
  const endMonth=file.entity.financialYearEndMonth||12;
  const uk=file.entity.country==='UK';
  const options=useMemo(()=>yearsFor(visible,endMonth,uk),[all,page,endMonth,uk]);
- const reportPapers=(scope==='individual'&&paper?[paper]:visible.filter(p=>reportType==='all'||p.kind===reportType)).map(p=>effective(p,basis));
+ const reportPapers=(scope==='individual'?(paper?[paper]:[]):visible.filter(p=>reportType==='all'||p.kind===reportType)).map(p=>effective(p,basis));
  const computed=useMemo(()=>{
  try{
  const bounds=scopeBounds(period,endMonth,uk);
- const results=reportPapers.map(p=>{try{return {p,data:scoped(p,bounds),error:''}}catch(e){return {p,data:null,error:e instanceof Error?e.message:String(e)}}});
+ const results=reportPapers.map(p=>{try{if(!p.name.trim())throw Error('Enter a name and complete the record before generating a report.');return {p,data:scoped(p,bounds),error:''}}catch(e){return {p,data:null,error:e instanceof Error?e.message:String(e)}}});
  return {bounds,results,error:''};
  }catch(e){return {bounds:['',''] as [string,string],results:[],error:e instanceof Error?e.message:String(e)}}
  },[all,selected,scope,reportType,basis,period,endMonth,uk,page]);
