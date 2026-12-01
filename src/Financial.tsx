@@ -1,7 +1,7 @@
 import {useMemo,useState} from 'react';
 import * as XLSX from 'xlsx';
 import {calculate,modules,newWorkpaper,type Kind,type Workpaper} from './lib/financial';
-import {scopeBounds,scoped,yearsFor,rowDate,sumColumns,type Period,type Row} from './lib/financialReporting';
+import {scopeBounds,scoped,yearsFor,type Period,type Row} from './lib/financialReporting';
 import type {AppFile} from './types';
 export type FinancePage='financial'|'loans'|'leases'|'fixedAssets'|'depreciation'|'financialReports';
 const titles:Record<FinancePage,string>={financial:'Other Calculators',loans:'Loan Schedules',leases:'Lease Schedules',fixedAssets:'Fixed Asset Register',depreciation:'Depreciation Schedules',financialReports:'Financial Reports'};
@@ -14,7 +14,7 @@ type Basis='saved'|'book'|'tax';
 function effective(p:Workpaper,basis:Basis):Workpaper {
  if(!isAsset(p)||basis==='saved')return p;
  const override=basis==='book'?p.bookInputs:p.taxInputs;
- const defaults=basis==='book'?{method:'Straight-line',convention:'Full year',section179:'0',bonus:'0'}:{method:p.kind==='rental'?'Residential 27.5':'MACRS GDS',convention:p.kind==='rental'?'Mid-month':'Half-year',salvage:'0'};
+ const defaults:Record<string,string>=basis==='book'?{method:'Straight-line',convention:'Full year',section179:'0',bonus:'0'}:{method:p.kind==='rental'?'Residential 27.5':'MACRS GDS',convention:p.kind==='rental'?'Mid-month':'Half-year',salvage:'0'};
  return {...p,inputs:{...p.inputs,...defaults,...override}};
 }
 function tableHtml(cols:string[],rows:Row[],totals:Record<string,number>={}){
@@ -95,7 +95,7 @@ export default function Financial({file,onChange,page}:{file:AppFile;onChange:(r
  const regColumns=page==='fixedAssets'||page==='depreciation'?['Asset','Reference','Category','Account','Acquired / in service','Cost','Method','First-year depreciation']:page==='loans'?['Loan','Reference','Account','Start','Principal','Interest %','Regular payment']:page==='leases'?['Lease','Reference','Account','Commencement','Classification','Initial liability','Initial ROU']:['Name','Type','Reference','Account'];
  function registerValues(p:Workpaper): (string|number)[]{
  let summary:Record<string,number>={};try{summary=calculate(p).summary}catch{}
- if(isAsset(p))return [p.reference||'',p.category||'',p.account||'',p.inputs.start||'',Number(p.inputs.cost||0),p.inputs.method||'',summary['First year deduction']??'Review'];
+ if(isAsset(p)&&(page==='fixedAssets'||page==='depreciation'))return [p.reference||'',p.category||'',p.account||'',p.inputs.start||'',Number(p.inputs.cost||0),p.inputs.method||'',summary['First year deduction']??'Review'];
  if(page==='loans')return [p.reference||'',p.account||'',p.inputs.start||'',Number(p.inputs.principal||0),Number(p.inputs.rate||0),summary['Regular payment']??'Review'];
  if(page==='leases')return [p.reference||'',p.account||'',p.inputs.start||'',p.inputs.standard||'',summary['Initial lease liability']??'Review',summary['Initial ROU asset']??'Review'];
  return [modules[p.kind].label,p.reference||'',p.account||''];

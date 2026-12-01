@@ -131,3 +131,6 @@ The Excel package can contain:
 - Source Index.
 
 The workbook uses the same row data as the preview.
+
+## Financial reports
+Use the sidebar Loan Schedules, Lease Schedules, Fixed Asset Register, Depreciation Schedules or Financial Reports. Add a named record in its register, then select its Schedule / report or Depreciation report button. The two asset screens use the same persisted asset records. Select entire term, fiscal year ending in a specified year (entity FY ending month), or custom dates. Choose one item or all records and summary or detailed format. PDF preview, PDF export and Excel export use the same selected rows. Book and tax settings can be edited separately for each asset. Calendar-year depreciation is currently estimated annually; non-calendar fiscal years and partial-year tax allocations require separate review. All calculations remain development workpapers pending validation.
