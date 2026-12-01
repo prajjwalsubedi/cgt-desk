@@ -7,6 +7,7 @@
  * live in src/lib so UI code does not become the source of tax logic.
  */
 
+import Financial from './Financial';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import * as XLSX from 'xlsx';
@@ -64,7 +65,7 @@ import {
   type RowType
 } from './lib/reporting';
 
-type Tab = 'dashboard' | 'assets' | 'transactions' | 'import' | 'yearEndValues' | 'valuations' | 'accounts' | 'reconcile' | 'reports' | 'documents' | 'preferences';
+type Tab = 'financial' | 'dashboard' | 'assets' | 'transactions' | 'import' | 'yearEndValues' | 'valuations' | 'accounts' | 'reconcile' | 'reports' | 'documents' | 'preferences';
 type ImportRow = Record<string, string | number | boolean | Date | null | undefined>;
 type FieldKey =
   | 'date'
@@ -270,6 +271,10 @@ const navigationGroups: { title: string; tabs: { id: Tab; label: string; short: 
     ]
   },
   {
+    title: 'Financial calculators',
+    tabs: [{ id: 'financial', label: 'Financial Workpapers', short: 'FW' }]
+  },
+  {
     title: 'Tax and Reporting',
     tabs: [{ id: 'reports', label: 'Report Center', short: 'RP' }]
   },
@@ -392,6 +397,7 @@ export default function App() {
         statements: raw.statements ?? [],
         documents: raw.documents ?? [],
         reconciliations: raw.reconciliations ?? [],
+        financialWorkpapers: raw.financialWorkpapers ?? [],
         createdAt: raw.createdAt ?? new Date().toISOString(),
         updatedAt: raw.updatedAt ?? new Date().toISOString()
       };
@@ -647,6 +653,7 @@ export default function App() {
           />
         )}
         {tab === 'reports' && <Reports file={file} onTrace={setTrace} />}
+        {tab === 'financial' && <Financial key={filePath} file={file} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
         {tab === 'preferences' && (
           <Preferences
             entity={file.entity}
@@ -1747,7 +1754,7 @@ function Reports({ file, onTrace }: { file: AppFile; onTrace: (trace: Trace) => 
       <PageTitle
         title="Report Center"
         subtitle="Build a report plan, review the exact data included, preview every amount, trace source records, and export PDF or Excel workpapers."
-        action={<div className="header-actions"><button className="button secondary" disabled={blocked} onClick={() => void exportPdf()}>Export PDF</button><button className="button primary" disabled={blocked} onClick={() => void exportExcel()}>Export Excel</button></div>}
+        action={<div className="header-actions"><button className="button secondary" disabled={blocked} onClick={() => void window.cgtDesk?.previewPdf(createReportHtml(file, context, rows)).catch(error => setExportMessage(`PDF preview failed: ${errorText(error)}`))}>PDF Preview</button><button className="button secondary" disabled={blocked} onClick={() => void exportPdf()}>Export PDF</button><button className="button primary" disabled={blocked} onClick={() => void exportExcel()}>Export Excel</button></div>}
       />
 
       <div className="report-builder">

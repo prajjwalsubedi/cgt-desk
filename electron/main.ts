@@ -205,3 +205,21 @@ ipcMain.handle('file:chooseDocuments', async () => {
   const result = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] });
   return result.canceled ? [] : result.filePaths;
 });
+
+/** Render actual PDF bytes using the same settings as export, then open a local PDF viewer. */
+ipcMain.handle('file:previewPdf', async (_event, html: string) => {
+  const folder = fs.mkdtempSync(path.join(app.getPath('temp'), 'cgt-desk-preview-'));
+  const source = path.join(folder, 'report.html');
+  const pdfPath = path.join(folder, 'report.pdf');
+  const render = new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  let preview: BrowserWindow | undefined;
+  const cleanup=()=>{try{fs.rmSync(folder,{recursive:true,force:true});}catch{/* best effort */}};
+  try {
+    fs.writeFileSync(source,html,'utf8');
+    await render.loadFile(source);
+    fs.writeFileSync(pdfPath,await render.webContents.printToPDF({printBackground:true,preferCSSPageSize:true,margins:{top:0.25,bottom:0.25,left:0.25,right:0.25}}));
+    preview=new BrowserWindow({title:'PDF Preview',width:1100,height:850,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,plugins:true}});
+    preview.on('closed',cleanup);
+    await preview.loadFile(pdfPath);
+  } catch(error){preview?.destroy();cleanup();throw error;} finally{render.destroy();}
+});

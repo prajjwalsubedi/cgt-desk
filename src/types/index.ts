@@ -161,6 +161,8 @@ export interface LotMatch {
 
 /** Root persisted file model. Version 6 adds configurable FY ending month metadata. */
 export interface AppFile {
+  /** Optional for compatibility with older entity files. */
+  financialWorkpapers?: import('../lib/financial').Workpaper[];
   version: 6;
   entity: EntityProfile;
   transactions: Transaction[];

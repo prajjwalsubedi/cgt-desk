@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('cgtDesk', {
   saveAs:(data:unknown,name:string)=>ipcRenderer.invoke('file:saveAs',data,name),
   openFile:()=>ipcRenderer.invoke('file:open'),
   exportExcel:(base64:string,name:string)=>ipcRenderer.invoke('file:exportExcel',base64,name),
+  previewPdf:(html:string)=>ipcRenderer.invoke('file:previewPdf',html),
   exportPdf:(html:string,name:string)=>ipcRenderer.invoke('file:exportPdf',html,name),
   chooseDocuments:()=>ipcRenderer.invoke('file:chooseDocuments')
 });
