@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import {calculate,modules,newWorkpaper,type Kind,type Workpaper} from './lib/financial';
 import {scopeBounds,scoped,yearsFor,type Period,type Row} from './lib/financialReporting';
 import type {AppFile} from './types';
+import type {Attachment} from './lib/workpaperFile';
 export type FinancePage='financial'|'loans'|'leases'|'fixedAssets'|'depreciation'|'financialReports';
 const titles:Record<FinancePage,string>={financial:'Other Calculators',loans:'Loan Schedules',leases:'Lease Schedules',fixedAssets:'Fixed Asset Register',depreciation:'Depreciation Schedules',financialReports:'Financial Reports'};
 const kinds:Record<FinancePage,Kind[]>={loans:['loan','mortgage'],leases:['lease'],fixedAssets:['depreciation','rental'],depreciation:['depreciation','rental'],financial:['homeOffice','prepaid','deferred','tvm','bond','installment'],financialReports:Object.keys(modules) as Kind[]};
@@ -26,11 +27,11 @@ function ScheduleTable({cols,rows,totals={}}:{cols:string[];rows:Row[];totals?:R
  return <div className="finance-table"><table><thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{cols.map(c=><td key={c}>{numberFmt(c,row[c])}</td>)}</tr>)}</tbody>{Object.keys(totals).length>0&&<tfoot><tr>{cols.map((c,i)=><td key={c}>{i===0?'Total':c in totals?fmt(totals[c]):''}</td>)}</tr></tfoot>}</table></div>;
 }
 const reportCss='@page{size:A4 landscape;margin:12mm}body{font:11px Arial;color:#182235}h1{font-size:20px;margin-bottom:4px}h2{font-size:14px;margin-top:18px}h3{font-size:12px}table{width:100%;border-collapse:collapse;margin:8px 0 18px}thead{display:table-header-group}th,td{padding:5px 7px;text-align:right;border-bottom:1px solid #dce2e8}th{background:#e9edf2;font-weight:bold}th:first-child,td:first-child{text-align:left}tfoot td{font-weight:bold;border-top:1px solid #182235;border-bottom:3px double #182235}tr{break-inside:avoid}.notes{white-space:pre-wrap}.item{break-before:page}.item:first-of-type{break-before:auto}';
-export default function Financial({file,onChange,page,initialTarget}:{file:AppFile;onChange:(rows:Workpaper[])=>void;page:FinancePage;initialTarget?:{id:string;mode:'edit'|'report'}}){
+export default function Financial({file,onChange,page,initialTarget,standalone=false,documentPath='',onAttachment}:{file:AppFile;onChange:(rows:Workpaper[])=>void;page:FinancePage;initialTarget?:{id:string;mode:'edit'|'report'};standalone?:boolean;documentPath?:string;onAttachment?:(a:Attachment)=>void}){
  const all=file.financialWorkpapers||[];
  const [kind,setKind]=useState<Kind>(kinds[page][0]);
- const [selected,setSelected]=useState(initialTarget?.id||'');
- const [view,setView]=useState<'register'|'edit'|'report'>(initialTarget?.mode||(page==='financialReports'?'report':'register'));
+ const [selected,setSelected]=useState(initialTarget?.id||(standalone?all[0]?.id:'')||'');
+ const [view,setView]=useState<'register'|'edit'|'report'>(initialTarget?.mode||(standalone?'edit':page==='financialReports'?'report':'register'));
  const [period,setPeriod]=useState<Period>({mode:'all',year:new Date().getFullYear(),from:new Date().getFullYear()+'-01-01',to:new Date().getFullYear()+'-12-31'});
  const [basis,setBasis]=useState<Basis>('saved');
  const [search,setSearch]=useState('');
@@ -86,13 +87,13 @@ export default function Financial({file,onChange,page,initialTarget}:{file:AppFi
  try{const api=window.cgtDesk;if(!api)throw Error('Desktop export unavailable');
  const name=(file.entity.name+'-'+(scope==='individual'?paper?.name:titles[page])+'-'+(period.mode==='all'?'full-term':period.mode==='year'?'FY'+period.year:period.from+'-'+period.to)).replace(/[^a-z0-9_-]+/gi,'-');
  if(type==='preview'){await api.previewPdf(html());setMsg('PDF preview opened.')}
- else if(type==='pdf'){const p=await api.exportPdf(html(),name+'.pdf');if(p)setMsg('PDF saved: '+p)}
+ else if(type==='pdf'){const out=await api.exportPdfSnapshot(html(),name+'.pdf',documentPath);if(out){onAttachment?.({name:name+'.pdf',format:'pdf',base64:out.base64,createdAt:new Date().toISOString()});setMsg('PDF exported and attached. Save workpaper to retain it: '+out.filePath)}}
  else{
  const book=XLSX.utils.book_new();
  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Entity',file.entity.name],['Report period',reportLabel],['Currency',file.entity.currency],['Basis',basis],['Item','Measure','Amount'],...valid.flatMap(({p,data})=>Object.entries(data?.summary||{}).map(([k,v])=>[p.name,k,v]))]),'Summary');
  if(assetReport)XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([assetCols,...assetRows.map(row=>assetCols.map(c=>row[c])),assetCols.map((c,i)=>i===0?'Total':c in assetTotals?assetTotals[c]:'')]),'Fixed asset register');
  valid.forEach(({p,data},i)=>{if(!data)return;const lines:(string|number)[][]=[['Record',p.name],['Reference',p.reference||''],['Account',p.account||''],['Report period',reportLabel],...Object.entries(data.summary),[],['Inputs'],...modules[p.kind].fields.map(f=>[f.label,p.inputs[f.key]||'']),[],['Notes',p.notes],...data.warnings.map(w=>[w])];if(detail==='detail')lines.push([],data.cols,...data.rows.map(row=>data.cols.map(c=>row[c]??'')),data.cols.map((c,j)=>j===0?'Total':c in data.totals?data.totals[c]:''));XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(lines),'Item '+(i+1))});
- const p=await api.exportExcel(XLSX.write(book,{bookType:'xlsx',type:'base64'}),name+'.xlsx');if(p)setMsg('Excel saved: '+p)
+ const base64=XLSX.write(book,{bookType:'xlsx',type:'base64'});const p=await api.exportExcel(base64,name+'.xlsx',documentPath);if(p){onAttachment?.({name:name+'.xlsx',format:'xlsx',base64,createdAt:new Date().toISOString()});setMsg('Excel exported and attached. Save workpaper to retain it: '+p)}
  }
  }catch(e){setMsg('Export failed: '+(e instanceof Error?e.message:String(e)))}finally{setBusy(false)}
  }
@@ -106,11 +107,11 @@ export default function Financial({file,onChange,page,initialTarget}:{file:AppFi
  return [modules[p.kind].label,p.reference||'',p.account||''];
  }
  return <div className="finance-workspace">
- <h1>{titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Saved in this entity file</p>
+ <h1>{titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Standalone workpaper</p>
  <div className="finance-toolbar finance-navigation">
- <button className={'button '+(view==='register'?'primary':'secondary')} onClick={()=>setView('register')}>Register</button>
+ {!standalone&&<button className={'button '+(view==='register'?'primary':'secondary')} onClick={()=>setView('register')}>Register</button>}
  {paper&&<button className={'button '+(view==='edit'?'primary':'secondary')} onClick={()=>setView('edit')}>Edit selected record</button>}
- <button className={'button '+(view==='report'?'primary':'secondary')} onClick={batch}>Reports / all records</button>
+ <button className={'button '+(view==='report'?'primary':'secondary')} onClick={()=>standalone?setView('report'):batch()}>{standalone?'Schedule / Report':'Reports / all records'}</button>
  </div>
  {msg&&<p role="status">{msg}</p>}
  {view==='register'&&<>
@@ -122,21 +123,21 @@ export default function Financial({file,onChange,page,initialTarget}:{file:AppFi
  {!filtered.length&&<p className="finance-empty">No records yet. Add a record to begin.</p>}
  </>}
  {view==='edit'&&paper&&active&&<>
- <div className="finance-toolbar"><button className="button secondary" onClick={()=>setView('register')}>Back to register</button><button className="button primary" onClick={()=>setView('report')}>Save & view schedule</button><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button>{isAsset(paper)&&<BasisSelect/>}</div>
+ <div className="finance-toolbar">{!standalone&&<button className="button secondary" onClick={()=>setView('register')}>Back to register</button>}<button className="button primary" onClick={()=>setView('report')}>View schedule</button>{!standalone&&<><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button></>}{isAsset(paper)&&<BasisSelect/>}</div>
  <div className="finance-fields"><label>Name<input value={paper.name} onChange={e=>update({...paper,name:e.target.value})}/></label><label>Asset / loan / lease reference<input value={paper.reference||''} onChange={e=>update({...paper,reference:e.target.value})}/></label><label>Category<input value={paper.category||''} onChange={e=>update({...paper,category:e.target.value})}/></label><label>Account / lender / lessor<input value={paper.account||''} onChange={e=>update({...paper,account:e.target.value})}/></label>
  {modules[paper.kind].fields.map(f=><label key={f.key}>{f.label}{f.options?<select value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>:<input type={f.key==='start'?'date':'text'} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>}</label>)}</div>
- <label className="finance-notes">Notes / source references<textarea value={paper.notes} onChange={e=>update({...paper,notes:e.target.value})}/></label><p>Changes are saved with the entity file by the existing autosave mechanism.</p>
+ <label className="finance-notes">Notes / source references<textarea value={paper.notes} onChange={e=>update({...paper,notes:e.target.value})}/></label><p>Use Save to store this calculation in its own workpaper file.</p>
  </>}
  {view==='report'&&<>
  <div className="finance-toolbar finance-report-options">
- <label className="finance-inline">Report scope<select value={scope==='individual'?selected:'ALL'} onChange={e=>{if(e.target.value==='ALL'){setScope('all');setSelected('')}else{setScope('individual');setSelected(e.target.value)}}}><option value="ALL">All records</option>{visible.map(p=><option key={p.id} value={p.id}>{p.name||'Untitled'}</option>)}</select></label>
+ {!standalone&&<label className="finance-inline">Report scope<select value={scope==='individual'?selected:'ALL'} onChange={e=>{if(e.target.value==='ALL'){setScope('all');setSelected('')}else{setScope('individual');setSelected(e.target.value)}}}><option value="ALL">All records</option>{visible.map(p=><option key={p.id} value={p.id}>{p.name||'Untitled'}</option>)}</select></label>}
  {scope==='all'&&<label className="finance-inline">Report type<select value={reportType} onChange={e=>setReportType(e.target.value as 'all'|Kind)}><option value="all">All types</option>{kinds[page].map(k=><option key={k} value={k}>{modules[k].label}</option>)}</select></label>}
  <label className="finance-inline">Period<select value={period.mode} onChange={e=>setPeriod({...period,mode:e.target.value as Period['mode']})}><option value="all">Entire term / all years</option><option value="year">Financial year</option><option value="custom">Custom date range</option></select></label>
  {period.mode==='year'&&<label className="finance-inline">FY ending year<input type="number" list="finance-years" value={period.year} onChange={e=>setPeriod({...period,year:Number(e.target.value)})}/><datalist id="finance-years">{options.map(y=><option key={y} value={y}/>)}</datalist></label>}
  {period.mode==='custom'&&<><label className="finance-inline">From<input type="date" value={period.from} onChange={e=>setPeriod({...period,from:e.target.value})}/></label><label className="finance-inline">To<input type="date" value={period.to} onChange={e=>setPeriod({...period,to:e.target.value})}/></label></>}
  {(page==='fixedAssets'||page==='depreciation'||page==='financialReports')&&<BasisSelect/>}
  <label className="finance-inline">Detail<select value={detail} onChange={e=>setDetail(e.target.value as 'detail'|'summary')}><option value="detail">Detailed schedule</option><option value="summary">Summary only</option></select></label></div>
- <div className="finance-toolbar"><button className="button secondary" onClick={()=>setView('register')}>Back to register</button>{paper&&scope==='individual'&&<button className="button secondary" onClick={()=>setView('edit')}>Edit record</button>}<button className="button primary" disabled={!canExport||busy} onClick={()=>void output('preview')}>PDF Preview</button><button className="button secondary" disabled={!canExport||busy} onClick={()=>void output('pdf')}>Export PDF</button><button className="button secondary" disabled={!canExport||busy} onClick={()=>void output('excel')}>Export Excel</button></div>
+ <div className="finance-toolbar">{!standalone&&<button className="button secondary" onClick={()=>setView('register')}>Back to register</button>}{paper&&scope==='individual'&&<button className="button secondary" onClick={()=>setView('edit')}>Edit record</button>}<button className="button primary" disabled={!canExport||busy} onClick={()=>void output('preview')}>PDF Preview</button><button className="button secondary" disabled={!canExport||busy} onClick={()=>void output('pdf')}>Export PDF</button><button className="button secondary" disabled={!canExport||busy} onClick={()=>void output('excel')}>Export Excel</button></div>
  <div className="finance-report-heading"><h2>{file.entity.name}</h2><h3>{scope==='individual'?paper?.name||'Individual schedule':titles[page]+' report'}</h3><p>{reportLabel} · {file.entity.currency}</p></div>
  {computed.error&&<p role="alert" className="finance-error">{computed.error}</p>}
  {computed.results.length===0&&<p className="finance-empty">No records match the report selection.</p>}

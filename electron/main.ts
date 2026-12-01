@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 let mainWindow: BrowserWindow | null = null;
+let unsaved=false;
+ipcMain.handle('file:setDirty',(_event,dirty:boolean)=>{unsaved=dirty===true});
 
 /** Create the single desktop window with a locked-down renderer security configuration. */
 function createWindow() {
@@ -30,6 +32,7 @@ function createWindow() {
     }
   });
 
+  mainWindow.on('close',event=>{if(unsaved&&mainWindow){const answer=dialog.showMessageBoxSync(mainWindow,{type:'warning',buttons:['Cancel','Discard changes'],defaultId:0,cancelId:0,message:'This workpaper has unsaved changes.',detail:'Cancel and use Save to keep your changes.'});if(answer!==1)event.preventDefault();else unsaved=false;}});
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) void mainWindow.loadURL(devUrl);
@@ -39,42 +42,6 @@ function createWindow() {
 /** Guarantee that entity files use the .cgtdesk extension. */
 function normalizedFilePath(filePath: string) {
   return filePath.toLowerCase().endsWith('.cgtdesk') ? filePath : `${filePath}.cgtdesk`;
-}
-
-/** Resolve the reason-specific backup directory beside the working file. */
-function backupFolderFor(filePath: string, reason = 'automatic') {
-  const safeReason = reason.replace(/[^a-z0-9-]+/gi, '-').toLowerCase();
-  return path.join(path.dirname(filePath), 'backup', safeReason);
-}
-
-/** Create a timestamped backup path and its parent directory. */
-function backupPathFor(filePath: string, reason = 'automatic') {
-  const backupFolder = backupFolderFor(filePath, reason);
-  fs.mkdirSync(backupFolder, { recursive: true });
-  const base = path.basename(filePath, path.extname(filePath));
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return path.join(backupFolder, `${base}-${stamp}.cgtdesk`);
-}
-
-/** Define lightweight retention limits by backup reason to prevent unbounded growth. */
-function retentionFor(reason: string) {
-  if (reason === 'automatic') return 25;
-  if (reason === 'manual') return 15;
-  return 10;
-}
-
-/** Delete only backups older than the configured retention limit; locked files are ignored safely. */
-function cleanupBackups(filePath: string, reason: string) {
-  const folder = backupFolderFor(filePath, reason);
-  if (!fs.existsSync(folder)) return;
-  const files = (fs.readdirSync(folder) as string[])
-    .filter((name: string) => name.toLowerCase().endsWith('.cgtdesk'))
-    .map((name: string) => ({ name, path: path.join(folder, name), mtime: fs.statSync(path.join(folder, name)).mtimeMs }))
-    .sort((left: { mtime: number }, right: { mtime: number }) => right.mtime - left.mtime);
-
-  for (const old of files.slice(retentionFor(reason))) {
-    try { fs.unlinkSync(old.path); } catch { /* Keep the application usable if an old backup is locked. */ }
-  }
 }
 
 /** Serialize and immediately parse once so invalid/circular data fails before any file is replaced. */
@@ -92,25 +59,11 @@ function atomicWrite(filePath: string, contents: string) {
   fs.renameSync(tempPath, filePath);
 }
 
-/** Save the working file and a matching backup from the exact same serialized payload. */
-function writeFileAndBackup(filePath: string, data: unknown, reason = 'automatic') {
-  const target = normalizedFilePath(filePath);
-  const json = serialize(data);
-  atomicWrite(target, json);
-  const backupPath = backupPathFor(target, reason);
-  atomicWrite(backupPath, json);
-  cleanupBackups(target, reason);
-  return { filePath: target, backupPath };
+/** Save only the selected workpaper; no automatic backup folders. */
+function writeWorkpaper(filePath:string,data:unknown){
+ const target=normalizedFilePath(filePath);atomicWrite(target,serialize(data));return {filePath:target,backupPath:''};
 }
-
-/** Snapshot an existing file before actions such as open/import that may precede later changes. */
-function backupExistingFile(filePath: string, reason: string) {
-  const backupPath = backupPathFor(filePath, reason);
-  fs.copyFileSync(filePath, backupPath);
-  cleanupBackups(filePath, reason);
-  return backupPath;
-}
-
+function reportPath(name:string,documentPath?:string){const base=path.basename(name);return documentPath?path.join(path.dirname(documentPath),base):base}
 app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => {
@@ -129,12 +82,12 @@ ipcMain.handle('file:create', async (_event, data: unknown, suggestedName: strin
     filters: [{ name: 'CGT Desk File', extensions: ['cgtdesk'] }]
   });
   if (result.canceled || !result.filePath) return null;
-  return writeFileAndBackup(result.filePath, data, 'initial');
+  return writeWorkpaper(result.filePath,data);
 });
 
 ipcMain.handle('file:saveExisting', async (_event, filePath: string, data: unknown, reason = 'automatic') => {
   if (!filePath) throw new Error('A file path is required before saving.');
-  return writeFileAndBackup(filePath, data, reason);
+  return writeWorkpaper(filePath,data);
 });
 
 ipcMain.handle('file:saveAs', async (_event, data: unknown, suggestedName: string) => {
@@ -144,7 +97,7 @@ ipcMain.handle('file:saveAs', async (_event, data: unknown, suggestedName: strin
     filters: [{ name: 'CGT Desk File', extensions: ['cgtdesk'] }]
   });
   if (result.canceled || !result.filePath) return null;
-  return writeFileAndBackup(result.filePath, data, 'save-as');
+  return writeWorkpaper(result.filePath,data);
 });
 
 ipcMain.handle('file:open', async () => {
@@ -156,14 +109,13 @@ ipcMain.handle('file:open', async () => {
   const filePath = result.filePaths[0];
   const text = fs.readFileSync(filePath, 'utf8');
   const data = JSON.parse(text) as unknown;
-  backupExistingFile(filePath, 'opened');
   return { filePath, data };
 });
 
-ipcMain.handle('file:exportExcel', async (_event, base64: string, suggestedName: string) => {
+ipcMain.handle('file:exportExcel', async (_event, base64: string, suggestedName: string, documentPath?:string) => {
   const result = await dialog.showSaveDialog({
     title: 'Export Report to Excel',
-    defaultPath: suggestedName,
+    defaultPath: reportPath(suggestedName,documentPath),
     filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
   });
   if (result.canceled || !result.filePath) return null;
@@ -171,34 +123,24 @@ ipcMain.handle('file:exportExcel', async (_event, base64: string, suggestedName:
   return result.filePath;
 });
 
-ipcMain.handle('file:exportPdf', async (_event, html: string, suggestedName: string) => {
-  const result = await dialog.showSaveDialog({
-    title: 'Export Report to PDF',
-    defaultPath: suggestedName,
-    filters: [{ name: 'PDF', extensions: ['pdf'] }]
-  });
-  if (result.canceled || !result.filePath) return null;
-
-  const reportWindow = new BrowserWindow({
-    show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
-  });
-  const tempHtml = path.join(app.getPath('temp'), `cgt-desk-report-${process.pid}-${Date.now()}.html`);
-
-  try {
-    fs.writeFileSync(tempHtml, html, 'utf8');
-    await reportWindow.loadFile(tempHtml);
-    const pdf = await reportWindow.webContents.printToPDF({
-      printBackground: true,
-      preferCSSPageSize: true,
-      margins: { top: 0.25, bottom: 0.25, left: 0.25, right: 0.25 }
-    });
-    fs.writeFileSync(result.filePath, pdf);
-    return result.filePath;
-  } finally {
-    reportWindow.destroy();
-    try { fs.unlinkSync(tempHtml); } catch { /* Temporary file cleanup is best effort. */ }
-  }
+async function renderPdf(html:string){
+ const dir=fs.mkdtempSync(path.join(app.getPath('temp'),'cgt-desk-report-'));
+ const source=path.join(dir,'report.html');
+ const win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ try{fs.writeFileSync(source,html,'utf8');await win.loadFile(source);return await win.webContents.printToPDF({printBackground:true,preferCSSPageSize:true,margins:{top:0.25,bottom:0.25,left:0.25,right:0.25}})}
+ finally{win.destroy();try{fs.rmSync(dir,{recursive:true,force:true})}catch{}}
+}
+async function exportPdf(html:string,name:string,documentPath?:string){
+ const result=await dialog.showSaveDialog({title:'Export PDF',defaultPath:reportPath(name,documentPath),filters:[{name:'PDF',extensions:['pdf']}]});
+ if(result.canceled||!result.filePath)return null;
+ const pdf=await renderPdf(html);fs.writeFileSync(result.filePath,pdf);return {filePath:result.filePath,base64:pdf.toString('base64')};
+}
+ipcMain.handle('file:exportPdf',async(_event,html:string,name:string,documentPath?:string)=>(await exportPdf(html,name,documentPath))?.filePath??null);
+ipcMain.handle('file:exportPdfSnapshot',async(_event,html:string,name:string,documentPath?:string)=>exportPdf(html,name,documentPath));
+ipcMain.handle('file:exportAttachment',async(_event,base64:string,name:string,format:'pdf'|'xlsx',documentPath?:string)=>{
+ if(format!=='pdf'&&format!=='xlsx')throw Error('Unsupported report type');
+ const result=await dialog.showSaveDialog({title:'Save embedded report',defaultPath:reportPath(name,documentPath),filters:[{name:format==='pdf'?'PDF':'Excel workbook',extensions:[format]}]});
+ if(result.canceled||!result.filePath)return null;fs.writeFileSync(result.filePath,Buffer.from(base64,'base64'));return result.filePath;
 });
 
 ipcMain.handle('file:chooseDocuments', async () => {

@@ -9,6 +9,7 @@
 
 import Financial, {type FinancePage} from './Financial';
 import {newWorkpaper, type Workpaper} from './lib/financial';
+import {createDocument,documentLabels,documentName,filename,attach,validateDocument,type DocumentKind,type Attachment} from './lib/workpaperFile';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import * as XLSX from 'xlsx';
@@ -67,7 +68,7 @@ import {
   type RowType
 } from './lib/reporting';
 
-type Tab = FinancePage | 'dashboard' | 'assets' | 'transactions' | 'import' | 'yearEndValues' | 'valuations' | 'accounts' | 'reconcile' | 'reports' | 'documents' | 'preferences';
+type Tab = FinancePage | 'savedReports' | 'dashboard' | 'assets' | 'transactions' | 'import' | 'yearEndValues' | 'valuations' | 'accounts' | 'reconcile' | 'reports' | 'documents' | 'preferences';
 type ImportRow = Record<string, string | number | boolean | Date | null | undefined>;
 type FieldKey =
   | 'date'
@@ -309,6 +310,8 @@ export default function App() {
   const [draft, setDraft] = useState<Transaction>(emptyTransaction());
   const [trace, setTrace] = useState<Trace | null>(null);
   const loaded = useRef(false);
+  const financialPage=(kind:DocumentKind):FinancePage=>kind==='loan'||kind==='mortgage'?'loans':kind==='lease'?'leases':kind==='depreciation'||kind==='rental'?'fixedAssets':'financial';
+  const standalone=!!file?.documentKind&&file.documentKind!=='capitalGains';
 
   const calculation = useMemo(
     () => calculateMatchesSafe(file?.transactions ?? [], file?.entity.country ?? 'US'),
@@ -323,61 +326,20 @@ export default function App() {
     [file, holdings, calculation.error]
   );
 
-  useEffect(() => {
-    if (!file || !filePath || !dirty || !loaded.current) return;
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await window.cgtDesk?.saveExisting(filePath, file, 'automatic');
-        if (result) {
-          setMessage({ text: 'Auto-saved with backup.', tone: 'success' });
-          setDirty(false);
-        }
-      } catch (error) {
-        setMessage({ text: `Auto-save failed: ${errorText(error)}`, tone: 'error' });
-      }
-    }, 1_500);
-    return () => window.clearTimeout(timer);
-  }, [file, filePath, dirty]);
-
+  useEffect(()=>{void window.cgtDesk?.setDirty(dirty)},[dirty]);
   const change = (update: (current: AppFile) => AppFile) => {
     setFile((current) => current ? { ...update(current), updatedAt: new Date().toISOString() } : current);
     setDirty(true);
   };
 
-  async function create(profile: EntityProfile) {
-    const now = new Date().toISOString();
-    const newFile: AppFile = {
-      version: 6,
-      entity: profile,
-      transactions: [],
-      valuations: [],
-      accounts: [],
-      statements: [],
-      documents: [],
-      reconciliations: [],
-      financialWorkpapers: [],
-      investmentAssets: [],
-      createdAt: now,
-      updatedAt: now
-    };
-
-    try {
-      const result = await window.cgtDesk?.createFile(newFile, `${safeFileName(profile.name)}.cgtdesk`);
-      if (!result) {
-        setMessage({ text: 'File creation was cancelled.', tone: 'warning' });
-        return;
-      }
-      loaded.current = true;
-      setFile(newFile);
-      setFilePath(result.filePath);
-      setDraft(emptyTransaction(profile.currency));
-      setTab('dashboard');
-      setMessage({ text: 'File created and initial backup saved.', tone: 'success' });
-    } catch (error) {
-      setMessage({ text: `Unable to create file: ${errorText(error)}`, tone: 'error' });
-    }
+  function create(kind:DocumentKind,country:Country) {
+    const doc=createDocument(kind,country,crypto.randomUUID());
+    loaded.current=true;setFile(doc);setFilePath('');setDirty(true);setTrace(null);
+    setDraft(emptyTransaction(doc.entity.currency));
+    setFinancialTarget(kind==='capitalGains'?undefined:{id:doc.financialWorkpapers![0].id,mode:'edit'});
+    setTab(kind==='capitalGains'?'assets':financialPage(kind));
+    setMessage({text:'New unsaved workpaper. Save it when ready.',tone:'info'});
   }
-
   async function open() {
     try {
       const result = await window.cgtDesk?.openFile();
@@ -394,6 +356,8 @@ export default function App() {
       };
       const opened: AppFile = {
         version: 6,
+        documentKind:raw.documentKind,
+        attachments:raw.attachments??[],
         entity: migratedEntity,
         transactions: raw.transactions ?? [],
         valuations: raw.valuations ?? [],
@@ -406,57 +370,38 @@ export default function App() {
         createdAt: raw.createdAt ?? new Date().toISOString(),
         updatedAt: raw.updatedAt ?? new Date().toISOString()
       };
+      validateDocument(opened);
       loaded.current = true;
       setFile(opened);
       setFilePath(result.filePath);
       setDraft(emptyTransaction(opened.entity.currency));
       setDirty(false);
-      setTab('dashboard');
+      const kind=opened.documentKind;
+      setFinancialTarget(kind&&kind!=='capitalGains'?{id:opened.financialWorkpapers![0].id,mode:'edit'}:undefined);
+      setTab(kind&&kind!=='capitalGains'?financialPage(kind):'assets');
       setMessage({ text: 'File opened successfully.', tone: 'success' });
     } catch (error) {
       setMessage({ text: `Unable to open file: ${errorText(error)}`, tone: 'error' });
     }
   }
 
-  async function saveNow(reason = 'manual') {
-    if (!file || !filePath) return;
-    try {
-      const result = await window.cgtDesk?.saveExisting(filePath, file, reason);
-      if (result) {
-        setDirty(false);
-        setMessage({ text: `Saved with ${pretty(reason)} backup.`, tone: 'success' });
-      }
-    } catch (error) {
-      setMessage({ text: `Save failed: ${errorText(error)}`, tone: 'error' });
-    }
+  async function saveNow(_reason='manual',forceAs=false):Promise<boolean>{
+    if(!file)return false;
+    try{
+      const api=window.cgtDesk;if(!api)throw Error('Desktop file access unavailable.');
+      validateDocument(file);
+      const payload={...file,entity:{...file.entity,name:documentName(file)}};
+      const result=filePath&&!forceAs?await api.saveExisting(filePath,payload):await api.saveAs(payload,filename(payload));
+      if(!result)return false;
+      setFilePath(result.filePath);setDirty(false);setMessage({text:'Workpaper saved.',tone:'success'});return true;
+    }catch(error){setMessage({text:'Save failed: '+errorText(error),tone:'error'});return false;}
   }
-
-  async function saveAs() {
-    if (!file) return;
-    try {
-      const result = await window.cgtDesk?.saveAs(file, `${safeFileName(file.entity.name)}.cgtdesk`);
-      if (!result) return;
-      setFilePath(result.filePath);
-      setDirty(false);
-      setMessage({ text: 'Saved to the new location with a backup.', tone: 'success' });
-    } catch (error) {
-      setMessage({ text: `Save As failed: ${errorText(error)}`, tone: 'error' });
-    }
+  async function saveAs(){await saveNow('manual',true)}
+  async function closeFile(){
+    if(dirty){if(window.confirm('Save changes before closing?')){if(!await saveNow())return;}else if(!window.confirm('Discard unsaved changes?'))return;}
+    loaded.current=false;setFile(null);setFilePath('');setDirty(false);setTrace(null);setFinancialTarget(undefined);setMessage({text:'Workpaper closed.',tone:'info'});
   }
-
-  async function closeFile() {
-    if (dirty) {
-      const shouldSave = window.confirm('This file has unsaved changes. Save and create a backup before closing?');
-      if (shouldSave) await saveNow('before-close');
-    }
-    loaded.current = false;
-    setFile(null);
-    setFilePath('');
-    setDirty(false);
-    setTrace(null);
-    setMessage({ text: 'File closed.', tone: 'info' });
-  }
-
+  function saveAttachment(a:Attachment){change(current=>attach(current,a));}
   function addTransaction() {
     const errors = validateTransaction(draft);
     if(draft.statementId&&!file?.statements.some(s=>s.id===draft.statementId&&s.accountId===draft.accountId))errors.push('The selected statement must belong to the selected account.');
@@ -475,7 +420,7 @@ export default function App() {
     };
     change((current) => ({ ...current, transactions: [...current.transactions, normalized] }));
     setDraft(emptyTransaction(file?.entity.currency));
-    setMessage({ text: 'Transaction added. The file will auto-save and create a backup.', tone: 'success' });
+    setMessage({ text: 'Transaction added. Save the workpaper to keep your changes.', tone: 'success' });
   }
 
   function deleteTransaction(id: string) {
@@ -507,7 +452,6 @@ export default function App() {
       return;
     }
 
-    await saveNow('before-import');
     change((current) => ({ ...current, transactions: [...current.transactions, ...rows] }));
     setMessage({ text: `Imported ${rows.length} transaction(s). Original file and row references were retained.`, tone: 'success' });
     setTab('transactions');
@@ -517,6 +461,9 @@ export default function App() {
     return <Setup onCreate={create} onOpen={open} message={message} />;
   }
 
+  const displayName=documentName(file);
+  const displayFile={...file,entity:{...file.entity,name:displayName}};
+  const groups=standalone?[{title:'Workpaper',tabs:[{id:financialPage(file.documentKind!),label:documentLabels[file.documentKind!],short:'WP'},{id:'savedReports' as Tab,label:'Saved Reports',short:'RP'},{id:'preferences' as Tab,label:'Preferences',short:'PF'}]}]:navigationGroups.map(g=>({...g,tabs:g.tabs.filter(t=>!file.documentKind||!['loans','leases','fixedAssets','financialReports','financial'].includes(t.id))})).filter(g=>g.tabs.length).concat([{title:'Reports',tabs:[{id:'savedReports',label:'Saved Reports',short:'SR'}]}]);
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -524,26 +471,26 @@ export default function App() {
           <img className="brand-mark" src="/logo.png" alt="" />
           <div>
             <h1>CGT Desk</h1>
-            <p>Capital gains workpapers</p>
+            <p>Financial workpapers</p>
           </div>
         </div>
 
         <div className="entity-card">
           <span className="entity-country">{countryName(file.entity.country)}</span>
-          <strong>{file.entity.name}</strong>
-          <small>{file.entity.entityType} · {file.entity.taxYearLabel} · FY ends {monthName(file.entity.financialYearEndMonth)} · {file.entity.currency}</small>
+          <strong>{displayName}</strong>
+          <small>{file.documentKind?documentLabels[file.documentKind]:'Legacy workpaper'} · {file.entity.taxYearLabel} · FY ends {monthName(file.entity.financialYearEndMonth)} · {file.entity.currency}</small>
           <span className="file-path" title={filePath}>{filePath}</span>
         </div>
 
         <nav>
-          {navigationGroups.map((group) => (
+          {groups.map((group) => (
             <div className="nav-group" key={group.title}>
               <p>{group.title}</p>
               {group.tabs.map((item) => (
                 <button
                   type="button"
                   className={tab === item.id ? 'nav-button active' : 'nav-button'}
-                  onClick={() => {setFinancialTarget(undefined);setTab(item.id)}}
+                  onClick={() => {setFinancialTarget(standalone?{id:file.financialWorkpapers![0].id,mode:'edit'}:undefined);setTab(item.id)}}
                   key={item.id}
                 >
                   <span className="nav-icon">{item.short}</span>
@@ -555,16 +502,16 @@ export default function App() {
         </nav>
 
         <div className="sidebar-actions">
-          <button type="button" onClick={() => void saveNow('manual')}><b>Save & Backup</b></button>
+          <button type="button" onClick={() => void saveNow('manual')}><b>Save</b></button>
           <button type="button" onClick={() => void saveAs()}>Save As</button>
-          <button type="button" onClick={() => void closeFile()}>Close File</button>
+          <button type="button" onClick={() => void closeFile()}>Close Workpaper</button>
         </div>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
           <div>
-            <span className="method-badge">{methodLabel(file.entity.country)}</span>
+            <span className="method-badge">{standalone?documentLabels[file.documentKind!]:methodLabel(file.entity.country)}</span>
             {calculation.error && <span className="error-badge">Calculation review required</span>}
           </div>
           <div className={`app-message ${message.tone}`}>
@@ -591,7 +538,7 @@ export default function App() {
             investmentAssets={file.investmentAssets??[]}
             fixedAssets={(file.financialWorkpapers??[]).filter(p=>p.kind==='depreciation'||p.kind==='rental')}
             onAddInvestment={(asset)=>change(current=>({...current,investmentAssets:[...(current.investmentAssets??[]),asset]}))}
-            onAddFixed={(kind)=>{const p=newWorkpaper(kind,crypto.randomUUID());p.name='';change(current=>({...current,financialWorkpapers:[...(current.financialWorkpapers??[]),p]}));setFinancialTarget({id:p.id,mode:'edit'});setTab('fixedAssets')}}
+            onAddFixed={(kind)=>{if(file.documentKind==='capitalGains'){setMessage({text:'Create a separate fixed asset workpaper after closing this file.',tone:'info'});return;}const p=newWorkpaper(kind,crypto.randomUUID());p.name='';change(current=>({...current,financialWorkpapers:[...(current.financialWorkpapers??[]),p]}));setFinancialTarget({id:p.id,mode:'edit'});setTab('fixedAssets')}}
             onOpenFixed={(id,mode)=>{setFinancialTarget({id,mode});setTab('fixedAssets')}}
             onAssetTransaction={(code,category,description)=>{setDraft({...emptyTransaction(file.entity.currency),shareCode:code,category,description});setTab('transactions')}}
             transactions={file.transactions}
@@ -669,8 +616,9 @@ export default function App() {
             onAdd={(reconciliation) => change((current) => ({ ...current, reconciliations: [...current.reconciliations, reconciliation] }))}
           />
         )}
-        {tab === 'reports' && <Reports file={file} onTrace={setTrace} />}
-        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={filePath + tab + (financialTarget?.id||'')} initialTarget={financialTarget} page={tab} file={file} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
+        {tab === 'reports' && <Reports file={displayFile} onTrace={setTrace} documentPath={filePath} onAttachment={saveAttachment} />}
+        {tab==='savedReports'&&<SavedReports attachments={file.attachments??[]} documentPath={filePath} onRemove={a=>change(current=>({...current,attachments:(current.attachments??[]).filter(x=>x!==a)}))}/>}
+        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={filePath + tab + (financialTarget?.id||'')} initialTarget={financialTarget} standalone={standalone} documentPath={filePath} onAttachment={saveAttachment} page={tab} file={displayFile} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
         {tab === 'preferences' && (
           <Preferences
             entity={file.entity}
@@ -709,122 +657,16 @@ export default function App() {
 }
 
 /** New-file wizard: jurisdiction, entity identity, FY ending month, period preview, and save-location workflow. */
-function Setup({
-  onCreate,
-  onOpen,
-  message
-}: {
-  onCreate: (profile: EntityProfile) => void;
-  onOpen: () => void;
-  message: AppMessage;
-}) {
-  const [country, setCountry] = useState<Country>('US');
-  const [name, setName] = useState('');
-  const [entityType, setEntityType] = useState(entityTypes.US[0]);
-  const [fyEndMonth, setFyEndMonth] = useState(defaultFinancialYearEndMonth('US'));
-  const year = defaultTaxYear(country, new Date().getFullYear(), fyEndMonth);
-
-  return (
-    <div className="setup-page">
-      <div className="setup-card">
-        <div className="setup-header">
-          <img className="brand-mark large" src="/logo.png" alt="" />
-          <div>
-            <p className="eyebrow">NEW ENTITY FILE</p>
-            <h1>Create a CGT Desk file</h1>
-            <p>The country selected here controls tax-year dates, calculation terminology, matching logic, and reports.</p>
-          </div>
-        </div>
-
-        <div className="country-grid">
-          {(['US', 'UK', 'AU'] as Country[]).map((item) => (
-            <button
-              type="button"
-              className={country === item ? 'country-option selected' : 'country-option'}
-              key={item}
-              onClick={() => {
-                setCountry(item);
-                setEntityType(entityTypes[item][0]);
-                setFyEndMonth(defaultFinancialYearEndMonth(item));
-              }}
-            >
-              <strong>{countryName(item)}</strong>
-              <span>{item === 'US' ? 'Calendar year' : item === 'UK' ? '6 April to 5 April' : '1 July to 30 June'}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="form-section">
-          <div className="section-heading">
-            <div>
-              <h2>Entity details</h2>
-              <p>Each person, company, trust, or other entity receives its own file.</p>
-            </div>
-            <span className="step-pill">Required</span>
-          </div>
-          <div className="field-grid">
-            <Field label="Entity / taxpayer name *" wide>
-              <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Example: Prajjwal Subedi" autoFocus />
-            </Field>
-            <Field label="Entity type *">
-              <select value={entityType} onChange={(event) => setEntityType(event.target.value)}>
-                {entityTypes[country].map((type) => <option key={type}>{type}</option>)}
-              </select>
-            </Field>
-            <Field label="FY Ending Month *">
-              <select value={fyEndMonth} onChange={(event) => setFyEndMonth(Number(event.target.value))}>
-                {monthOptions.map((month) => <option key={month.value} value={month.value}>{month.label}</option>)}
-              </select>
-            </Field>
-            <Field label="Current Tax / Financial Year">
-              <input value={year.label} readOnly />
-            </Field>
-            <Field label="Current FY Period" wide>
-              <input value={`${year.start} to ${year.end}`} readOnly />
-            </Field>
-            <Field label="Reporting currency">
-              <input value={year.currency} readOnly />
-            </Field>
-            <Field label="Calculation method">
-              <input value={methodLabel(country)} readOnly />
-            </Field>
-          </div>
-        </div>
-
-        <div className="inline-guidance">
-          <strong>Financial year setup:</strong>
-          <span>FY ending month controls report grouping, year-end market-value dates, comparisons, and the default period shown throughout this file. The country default is preselected, and you can change the month later in Preferences without changing transaction dates.</span>
-        </div>
-
-        <div className="backup-notice">
-          <strong>File safety is automatic.</strong>
-          <span>A Windows Save As window will ask where to create the file. A backup folder is created beside it for initial, automatic, manual, pre-import, and pre-close backups.</span>
-        </div>
-
-        <div className="setup-actions">
-          <button
-            type="button"
-            className="button primary large-button"
-            disabled={!name.trim()}
-            onClick={() => onCreate({
-              name: name.trim(),
-              country,
-              entityType,
-              currency: year.currency,
-              taxYearLabel: year.label,
-              taxYearStart: year.start,
-              taxYearEnd: year.end,
-              financialYearEndMonth: fyEndMonth
-            })}
-          >
-            Choose Location and Create File
-          </button>
-          <button type="button" className="button secondary large-button" onClick={onOpen}>Open Existing File</button>
-        </div>
-        <MessageBanner message={message} />
-      </div>
-    </div>
-  );
+function Setup({onCreate,onOpen,message}:{onCreate:(kind:DocumentKind,country:Country)=>void;onOpen:()=>void;message:AppMessage}){
+ const [country,setCountry]=useState<Country>('US');
+ const choices:DocumentKind[]=['loan','mortgage','lease','depreciation','rental','capitalGains','homeOffice','prepaid','deferred','tvm','bond','installment'];
+ return <div className="setup-page"><div className="setup-card"><div className="setup-header"><img className="brand-mark large" src="/logo.png" alt=""/><div><p className="eyebrow">FINANCIAL WORKPAPERS</p><h1>CGT Desk</h1><p>Create a new calculation or open an existing workpaper. No company setup is required.</p></div></div>
+ <div className="setup-actions"><button className="button primary large-button" onClick={onOpen}>Open Existing Workpaper</button></div>
+ <div className="form-section"><Field label="Jurisdiction / reporting currency"><select value={country} onChange={e=>setCountry(e.target.value as Country)}><option value="US">United States / USD</option><option value="UK">United Kingdom / GBP</option><option value="AU">Australia / AUD</option></select></Field><h2>New workpaper</h2><div className="new-workpaper-grid">{choices.map(kind=><button key={kind} className="button secondary" onClick={()=>onCreate(kind,country)}>{documentLabels[kind]}</button>)}</div></div><MessageBanner message={message}/></div></div>
+}
+function SavedReports({attachments,documentPath,onRemove}:{attachments:Attachment[];documentPath:string;onRemove:(a:Attachment)=>void}){
+ const [message,setMessage]=useState('');
+ return <Page><PageTitle title="Saved Reports" subtitle="PDF and Excel snapshots embedded in this workpaper. They reflect the calculation at the time of export; regenerate after changes."/><div className="panel">{attachments.length===0?<p>No saved reports. Export a PDF or Excel report first, then save the workpaper.</p>:<div className="table-wrap"><table><thead><tr><th>Report</th><th>Format</th><th>Created</th><th>Actions</th></tr></thead><tbody>{attachments.map(a=><tr key={a.format+a.name}><td>{a.name}</td><td>{a.format.toUpperCase()}</td><td>{a.createdAt.slice(0,10)}</td><td><button className="button secondary" onClick={async()=>{try{const p=await window.cgtDesk?.exportAttachment(a.base64,a.name,a.format,documentPath);if(p)setMessage('Saved: '+p)}catch(e){setMessage(errorText(e))}}}>Save Copy</button> <button className="button secondary" onClick={()=>{if(window.confirm('Remove embedded report?'))onRemove(a)}}>Remove</button></td></tr>)}</tbody></table></div>}{message&&<p role="status">{message}</p>}</div></Page>
 }
 
 /**
@@ -1762,7 +1604,7 @@ function Reconcile({
 }
 
 /** Guided Report Center: choose report, set scope, preview, trace, then export PDF/Excel. */
-function Reports({ file, onTrace }: { file: AppFile; onTrace: (trace: Trace) => void }) {
+function Reports({ file, onTrace,documentPath,onAttachment }: { file: AppFile; onTrace: (trace: Trace) => void;documentPath:string;onAttachment:(a:Attachment)=>void }) {
   const [options, setOptions] = useState<ReportOptions>(() => defaultReportOptions(file));
   const [builderStep, setBuilderStep] = useState<1 | 2 | 3 | 4>(1);
   const [reportSearch, setReportSearch] = useState('');
@@ -1784,8 +1626,9 @@ function Reports({ file, onTrace }: { file: AppFile; onTrace: (trace: Trace) => 
   async function exportExcel() {
     try {
       const base64 = createReportWorkbookBase64(file, context, rows);
-      const path = await window.cgtDesk?.exportExcel(base64, `${safeFileName(file.entity.name)}-${safeFileName(options.year)}-${safeFileName(definition.name)}.xlsx`);
-      if (path) setExportMessage(`Excel report saved: ${path}`);
+      const name=`${safeFileName(file.entity.name)}-${safeFileName(options.year)}-${safeFileName(definition.name)}.xlsx`;
+      const path=await window.cgtDesk?.exportExcel(base64,name,documentPath);
+      if(path){onAttachment({name,format:'xlsx',base64,createdAt:new Date().toISOString()});setExportMessage('Excel exported and attached. Save workpaper to retain it: '+path);}
     } catch (error) {
       setExportMessage(`Excel export failed: ${errorText(error)}`);
     }
@@ -1794,8 +1637,9 @@ function Reports({ file, onTrace }: { file: AppFile; onTrace: (trace: Trace) => 
   async function exportPdf() {
     try {
       const html = createReportHtml(file, context, rows);
-      const path = await window.cgtDesk?.exportPdf(html, `${safeFileName(file.entity.name)}-${safeFileName(options.year)}-${safeFileName(definition.name)}.pdf`);
-      if (path) setExportMessage(`PDF report saved: ${path}`);
+      const name=`${safeFileName(file.entity.name)}-${safeFileName(options.year)}-${safeFileName(definition.name)}.pdf`;
+      const out=await window.cgtDesk?.exportPdfSnapshot(html,name,documentPath);
+      if(out){onAttachment({name,format:'pdf',base64:out.base64,createdAt:new Date().toISOString()});setExportMessage('PDF exported and attached. Save workpaper to retain it: '+out.filePath);}
     } catch (error) {
       setExportMessage(`PDF export failed: ${errorText(error)}`);
     }
