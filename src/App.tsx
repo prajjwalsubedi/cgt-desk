@@ -662,11 +662,11 @@ export default function App() {
 
 /** New-file wizard: jurisdiction, entity identity, FY ending month, period preview, and save-location workflow. */
 function Setup({onCreate,onOpen,message}:{onCreate:(kind:DocumentKind,country:Country)=>void;onOpen:()=>void;message:AppMessage}){
- const [country,setCountry]=useState<Country>('US');
- const choices:DocumentKind[]=['loan','mortgage','lease','depreciation','rental','capitalGains','homeOffice','prepaid','deferred','tvm','bond','installment'];
+ const country:Country='US';
+ const choices:DocumentKind[]=['loan','mortgage','lease','depreciation','rental','capitalGains','homeOffice','prepaid','tvm','bond','installment'];
  return <div className="setup-page"><div className="setup-card"><div className="setup-header"><img className="brand-mark large" src="/logo.png" alt=""/><div><p className="eyebrow">FINANCIAL WORKPAPERS</p><h1>CGT Desk</h1><p>Create a new calculation or open an existing workpaper. No company setup is required.</p></div></div>
  <div className="setup-actions"><button className="button primary large-button" onClick={onOpen}>Open Existing Workpaper</button></div>
- <div className="form-section"><Field label="Jurisdiction / reporting currency"><select value={country} onChange={e=>setCountry(e.target.value as Country)}><option value="US">United States / USD</option><option value="UK">United Kingdom / GBP</option><option value="AU">Australia / AUD</option></select></Field><h2>New workpaper</h2><div className="new-workpaper-grid">{choices.map(kind=><button key={kind} className="button secondary" onClick={()=>onCreate(kind,country)}>{documentLabels[kind]}</button>)}</div></div><MessageBanner message={message}/></div></div>
+ <div className="form-section"><p>United States · USD</p><h2>New workpaper</h2><div className="new-workpaper-grid">{choices.map(kind=><button key={kind} className="button secondary" onClick={()=>onCreate(kind,country)}>{documentLabels[kind]}</button>)}</div></div><MessageBanner message={message}/></div></div>
 }
 function SavedReports({attachments,documentPath,onRemove}:{attachments:Attachment[];documentPath:string;onRemove:(a:Attachment)=>void}){
  const [message,setMessage]=useState('');
