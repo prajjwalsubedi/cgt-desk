@@ -1,3 +1,5 @@
+import CashFlowGrid from './CashFlowGrid';
+import {emptyCashSheet} from './lib/cashFlow';
 import {useMemo,useState} from 'react';
 import * as XLSX from 'xlsx';
 import {calculate,modules,newWorkpaper,type Kind,type Workpaper} from './lib/financial';
@@ -47,6 +49,7 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  const [detail,setDetail]=useState<'detail'|'summary'>('detail');
  const [busy,setBusy]=useState(false);
  const [advanced,setAdvanced]=useState(false);
+ const [gridMode,setGridMode]=useState(()=>!all[0]?.inputs.start||!!all[0]?.cashSheet);
  const visible=all.filter(p=>kinds[page].includes(p.kind));
  const filtered=visible.filter(p=>[p.name,p.reference,p.category,p.account].some(v=>(v||'').toLowerCase().includes(search.toLowerCase())));
  const paper=all.find(p=>p.id===selected);
@@ -130,9 +133,10 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  {!filtered.length&&<p className="finance-empty">No records yet. Add a record to begin.</p>}
  </>}
  {view==='edit'&&paper&&active&&<>
- <div className="finance-toolbar">{!standalone&&<button className="button secondary" onClick={()=>setView('register')}>Back to register</button>}<button className="button primary" onClick={()=>setView('report')}>Calculate & View Schedule</button>{!standalone&&<><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button></>}{isAsset(paper)&&<BasisSelect/>}</div>
+ <div className="finance-toolbar">{!standalone&&<button className="button secondary" onClick={()=>setView('register')}>Back to register</button>}<button className="button primary" onClick={()=>{if((paper.kind==='loan'||paper.kind==='mortgage')&&gridMode&&!paper.cashSheet)update({...paper,cashSheet:emptyCashSheet()});setView('report')}}>Calculate & View Schedule</button>{!standalone&&<><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button></>}{isAsset(paper)&&<BasisSelect/>}</div>
  <div className="finance-fields"><label>Name<input value={paper.name} onChange={e=>update({...paper,name:e.target.value})}/></label>{advanced&&<><label>Asset / loan / lease reference<input value={paper.reference||''} onChange={e=>update({...paper,reference:e.target.value})}/></label><label>Category<input value={paper.category||''} onChange={e=>update({...paper,category:e.target.value})}/></label><label>Account / lender / lessor<input value={paper.account||''} onChange={e=>update({...paper,account:e.target.value})}/></label></>}
- {modules[paper.kind].fields.filter(f=>advanced||basicFields(paper.kind,active.inputs.method).includes(f.key)).map(f=><label key={f.key}>{f.label}{f.options?<select value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>:<input type={f.key==='start'?'date':'text'} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>}</label>)}</div>
+ {modules[paper.kind].fields.filter(f=>!((paper.kind==='loan'||paper.kind==='mortgage')&&gridMode)&&(advanced||basicFields(paper.kind,active.inputs.method).includes(f.key))).map(f=><label key={f.key}>{f.label}{f.options?<select value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>:<input type={f.key==='start'?'date':'text'} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>}</label>)}</div>
+ {(paper.kind==='loan'||paper.kind==='mortgage')&&<><div className="finance-toolbar"><button className="button secondary" onClick={()=>{if(gridMode&&paper.cashSheet&&!window.confirm('Switch to the legacy form? Cash flow rows will be cleared.'))return;if(gridMode){update({...paper,cashSheet:undefined});setGridMode(false)}else{update({...paper,cashSheet:emptyCashSheet()});setGridMode(true)}}}>{gridMode?'Use legacy form':'Use cash flow worksheet'}</button></div>{gridMode&&<CashFlowGrid paper={paper} onChange={update}/>}</>}
  <div className="finance-toolbar"><button className="button secondary" onClick={()=>setAdvanced(v=>!v)}>{advanced?'Hide advanced settings':'Advanced settings'}</button></div>{advanced&&<label className="finance-notes">Notes / source references<textarea value={paper.notes} onChange={e=>update({...paper,notes:e.target.value})}/></label>}<p>Use Save to store this calculation in its own workpaper file.</p>
  </>}
  {view==='report'&&<>

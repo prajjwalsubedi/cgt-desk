@@ -975,3 +975,5 @@ td small { color: #7c8a9d; font-size: 9px; }
 .new-workpaper-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:14px 0}.new-workpaper-grid button{min-height:46px;text-align:left}.workpaper-name{width:100%;min-width:0;padding:6px;background:#253147;border:1px solid #40516c;color:#fff;border-radius:4px}
 
 .finance-fields{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;padding:12px}.finance-fields label{font-size:12px}.finance-fields input,.finance-fields select{padding:6px}.finance-workspace{padding:16px;max-width:1200px}.finance-toolbar{margin:8px 0}
+
+.cash-grid{margin:16px 0}.cash-grid input,.cash-grid select{width:100%;min-width:90px;padding:6px;border:1px solid #b9c7d7;border-radius:4px;background:#fff;color:#182235}.cash-grid .finance-table td{white-space:normal}.cash-grid .finance-table td:nth-child(3){min-width:150px}.cash-grid .finance-table td:nth-child(4){width:90px}.cash-grid .finance-toolbar label{min-width:160px}

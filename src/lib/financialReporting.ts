@@ -1,7 +1,7 @@
 import {calculate,type Workpaper,type Result} from './financial';
 export type Row=Record<string,string|number>;
 export type Period={mode:'all'|'year'|'custom';year:number;from:string;to:string};
-export const sumColumns=/^(payment|interest|principal|advance|escrow|recognized|coupon|effective interest|amortization|redemption|rou amortization|lease expense|taxable gain|basis recovery|section 179|bonus|depreciation|regular depreciation|principal reduction)$/i;
+export const sumColumns=/^(payment|interest|principal|advance|escrow|recognized|coupon|effective interest|amortization|redemption|rou amortization|lease expense|taxable gain|basis recovery|section 179|bonus|depreciation|regular depreciation|principal reduction|interest accrued|interest paid)$/i;
 const money=(v:number)=>Math.round((v+Number.EPSILON)*100)/100;
 const val=(r:Row|undefined,key:string)=>Number(r?.[key]??0);
 export function rowDate(r:Row){return r.Date?String(r.Date):r.Year?String(r.Year)+'-12-31':''}
@@ -50,7 +50,7 @@ export function scoped(w:Workpaper,bounds:[string,string],full:Result=calculate(
   summary['Lease expense']=totals['Lease expense']||0;
  }else if(w.kind==='loan'||w.kind==='mortgage'){
   summary['Opening loan balance']=first?val(first,'Opening balance'):val(previous,'Balance');
-  summary['Payments']=totals.Payment||0;summary['Interest paid / capitalized']=totals.Interest||0;
+  summary['Payments']=totals.Payment||0;summary['Interest paid / capitalized']=totals.Interest||totals['Interest paid']||0;if(w.cashSheet){summary['Interest accrued']=totals['Interest accrued']||0;if(full.summary['Solved amount']!==undefined)summary['Solved amount']=full.summary['Solved amount'];}
   summary['Principal paid']=totals.Principal||0;summary['Advances']=totals.Advance||0;
   summary['Closing loan balance']=last?val(last,'Balance'):val(previous,'Balance');
   if(w.kind==='mortgage')summary.Escrow=totals.Escrow||0;
