@@ -1,5 +1,6 @@
 import {useMemo,useState} from 'react';
 import * as XLSX from 'xlsx';
+import EventGrid from './EventGrid';
 import {calculate,modules,newWorkpaper,type Kind,type Workpaper} from './lib/financial';
 import {scopeBounds,scoped,yearsFor,type Period,type Row} from './lib/financialReporting';
 import type {AppFile} from './types';
@@ -71,7 +72,7 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  const assetCols=assetRows.length?Object.keys(assetRows[0]):[];
  const assetTotals=Object.fromEntries(assetCols.slice(4).map(c=>[c,assetRows.reduce((sum,row)=>sum+Number(row[c]||0),0)]));
  function update(p:Workpaper){onChange(all.map(x=>x.id===p.id?p:x))}
- function open(p:Workpaper,mode:'edit'|'report'){setSelected(p.id);setScope('individual');setView(mode);setBasis('saved');setMsg('')}
+ function open(p:Workpaper,mode:'edit'|'report'){setPeriod({mode:'all',year:new Date().getFullYear(),from:new Date().getFullYear()+'-01-01',to:new Date().getFullYear()+'-12-31'});setSelected(p.id);setScope('individual');setView(mode);setBasis('saved');setMsg('')}
  function add(){const p=newWorkpaper(kind,crypto.randomUUID());p.name='';p.reference='';p.category='';p.account='';onChange([...all,p]);open(p,'edit');setMsg('New record created. Enter its name and details.')}
  function duplicate(){if(!paper)return;const p={...paper,id:crypto.randomUUID(),name:(paper.name||'Untitled')+' (copy)',inputs:{...paper.inputs},bookInputs:paper.bookInputs?{...paper.bookInputs}:undefined,taxInputs:paper.taxInputs?{...paper.taxInputs}:undefined};onChange([...all,p]);open(p,'edit')}
  function remove(){if(!paper||!window.confirm('Permanently delete this record and its schedules?'))return;onChange(all.filter(x=>x.id!==paper.id));setSelected('');setView('register')}
@@ -114,11 +115,11 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  return [modules[p.kind].label,p.reference||'',p.account||''];
  }
  return <div className="finance-workspace">
- <h1>{standalone&&paper?modules[paper.kind].label:titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Standalone workpaper</p>
+ <h1>{paper&&view!=='register'&&scope==='individual'?(paper.name||'Untitled '+modules[paper.kind].label):titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Standalone workpaper</p>
  <div className="finance-toolbar finance-navigation">
  {!standalone&&<button className={'button '+(view==='register'?'primary':'secondary')} onClick={()=>setView('register')}>Register</button>}
  {paper&&<button className={'button '+(view==='edit'?'primary':'secondary')} onClick={()=>setView('edit')}>Edit selected record</button>}
- <button className={'button '+(view==='report'?'primary':'secondary')} onClick={()=>standalone?setView('report'):batch()}>{standalone?'Schedule / Report':'Reports / all records'}</button>
+ <button className={'button '+(view==='report'?'primary':'secondary')} onClick={()=>{if(paper&&view!=='register'){setScope('individual');setView('report')}else batch()}}>{paper&&view!=='register'?'Schedule / Report':'Reports / all records'}</button>
  </div>
  {msg&&<p role="status">{msg}</p>}
  {view==='register'&&<>
@@ -132,12 +133,13 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  {view==='edit'&&paper&&active&&<>
  <div className="finance-toolbar">{!standalone&&<button className="button secondary" onClick={()=>setView('register')}>Back to register</button>}<button className="button primary" onClick={()=>setView('report')}>Calculate & View Schedule</button>{!standalone&&<><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button></>}{isAsset(paper)&&<BasisSelect/>}</div>
  <div className="finance-fields"><label>Name<input value={paper.name} onChange={e=>update({...paper,name:e.target.value})}/></label>{advanced&&<><label>Asset / loan / lease reference<input value={paper.reference||''} onChange={e=>update({...paper,reference:e.target.value})}/></label><label>Category<input value={paper.category||''} onChange={e=>update({...paper,category:e.target.value})}/></label><label>Account / lender / lessor<input value={paper.account||''} onChange={e=>update({...paper,account:e.target.value})}/></label></>}
- {modules[paper.kind].fields.filter(f=>advanced||basicFields(paper.kind,active.inputs.method).includes(f.key)).map(f=><label key={f.key}>{f.label}{f.options?<select value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>:<input type={f.key==='start'?'date':'text'} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>}</label>)}</div>
+ {modules[paper.kind].fields.filter(f=>f.key!=='events'&&(advanced||basicFields(paper.kind,active.inputs.method).includes(f.key))).map(f=><label key={f.key}>{f.label}{f.options?<select value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>:<input type={f.key==='start'?'date':'text'} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>}</label>)}</div>
+ {(paper.kind==='loan'||paper.kind==='mortgage')&&<EventGrid value={paper.inputs.events||''} onChange={v=>fieldChange('events',v)}/>}
  <div className="finance-toolbar"><button className="button secondary" onClick={()=>setAdvanced(v=>!v)}>{advanced?'Hide advanced settings':'Advanced settings'}</button></div>{advanced&&<label className="finance-notes">Notes / source references<textarea value={paper.notes} onChange={e=>update({...paper,notes:e.target.value})}/></label>}<p>Use Save to store this calculation in its own workpaper file.</p>
  </>}
  {view==='report'&&<>
  <div className="finance-toolbar finance-report-options">
- {!standalone&&<label className="finance-inline">Report scope<select value={scope==='individual'?selected:'ALL'} onChange={e=>{if(e.target.value==='ALL'){setScope('all');setSelected('')}else{setScope('individual');setSelected(e.target.value)}}}><option value="ALL">All records</option>{visible.map(p=><option key={p.id} value={p.id}>{p.name||'Untitled'}</option>)}</select></label>}
+ {!standalone&&scope==='all'&&<label className="finance-inline">Report scope<select value={scope==='individual'?selected:'ALL'} onChange={e=>{if(e.target.value==='ALL'){setScope('all');setSelected('')}else{setScope('individual');setSelected(e.target.value)}}}><option value="ALL">All records</option>{visible.map(p=><option key={p.id} value={p.id}>{p.name||'Untitled'}</option>)}</select></label>}
  {scope==='all'&&<label className="finance-inline">Report type<select value={reportType} onChange={e=>setReportType(e.target.value as 'all'|Kind)}><option value="all">All types</option>{kinds[page].map(k=><option key={k} value={k}>{modules[k].label}</option>)}</select></label>}
  <label className="finance-inline">Period<select value={period.mode} onChange={e=>setPeriod({...period,mode:e.target.value as Period['mode']})}><option value="all">Entire term / all years</option><option value="year">Financial year</option><option value="custom">Custom date range</option></select></label>
  {period.mode==='year'&&<label className="finance-inline">FY ending year<input type="number" list="finance-years" value={period.year} onChange={e=>setPeriod({...period,year:Number(e.target.value)})}/><datalist id="finance-years">{options.map(y=><option key={y} value={y}/>)}</datalist></label>}
