@@ -1,0 +1,10 @@
+import {describe,it,expect} from 'vitest';
+import {attach,createDocument,documentName,filename,validateDocument} from './workpaperFile';
+describe('standalone workpaper files',()=>{
+ it('creates exactly one empty loan without company setup',()=>{const f=createDocument('loan','US','loan1');expect(f.entity.name).toBe('');expect(f.financialWorkpapers).toHaveLength(1);expect(f.financialWorkpapers![0].inputs.principal).toBe('0');expect(f.attachments).toEqual([]);expect(()=>validateDocument(f)).not.toThrow()});
+ it('uses the saved asset or loan name for the filename',()=>{const f=createDocument('depreciation','US','asset1');f.financialWorkpapers![0].name='Office computer';expect(documentName(f)).toBe('Office computer');expect(filename(f)).toBe('Office computer.cgtdesk')});
+ it('round-trips editable inputs and embedded reports',()=>{let f=createDocument('lease','US','lease1');f.financialWorkpapers![0].inputs.payment='1200';f=attach(f,{name:'Lease.pdf',format:'pdf',base64:'JVBERg==',createdAt:'2026-01-01'});f=attach(f,{name:'Lease.xlsx',format:'xlsx',base64:'UEs=',createdAt:'2026-01-01'});const reopened=JSON.parse(JSON.stringify(f));validateDocument(reopened);expect(reopened.financialWorkpapers[0].inputs.payment).toBe('1200');expect(reopened.attachments).toHaveLength(2)});
+ it('replaces a regenerated report with the same name',()=>{let f=createDocument('loan','US','id');const a={name:'Loan.pdf',format:'pdf' as const,base64:'one',createdAt:'2026-01-01'};f=attach(attach(f,a),{...a,base64:'two'});expect(f.attachments).toHaveLength(1);expect(f.attachments![0].base64).toBe('two')});
+ it('rejects mixing multiple records into standalone files but accepts legacy workpapers',()=>{const f=createDocument('loan','US','id');f.financialWorkpapers!.push({...f.financialWorkpapers![0],id:'another'});expect(()=>validateDocument(f)).toThrow();delete f.documentKind;expect(()=>validateDocument(f)).not.toThrow()});
+ it('retains capital gains ledger without requiring a company',()=>{const f=createDocument('capitalGains','US','id');expect(f.financialWorkpapers).toEqual([]);expect(f.transactions).toEqual([]);expect(()=>validateDocument(f)).not.toThrow()});
+});
