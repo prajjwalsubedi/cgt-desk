@@ -1,31 +1,141 @@
-import {useState,useMemo} from 'react';
+import {useMemo,useState} from 'react';
 import * as XLSX from 'xlsx';
 import {calculate,modules,newWorkpaper,type Kind,type Workpaper} from './lib/financial';
+import {scopeBounds,scoped,yearsFor,rowDate,sumColumns,type Period,type Row} from './lib/financialReporting';
 import type {AppFile} from './types';
-const esc=(v:unknown)=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
-const fmt=(v:string|number)=>typeof v==='number'?v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):v;
-export default function Financial({file,onChange}:{file:AppFile;onChange:(rows:Workpaper[])=>void}){
- const papers=file.financialWorkpapers||[];
+export type FinancePage='financial'|'loans'|'leases'|'fixedAssets'|'depreciation'|'financialReports';
+const titles:Record<FinancePage,string>={financial:'Other Calculators',loans:'Loan Schedules',leases:'Lease Schedules',fixedAssets:'Fixed Asset Register',depreciation:'Depreciation Schedules',financialReports:'Financial Reports'};
+const kinds:Record<FinancePage,Kind[]>={loans:['loan','mortgage'],leases:['lease'],fixedAssets:['depreciation','rental'],depreciation:['depreciation','rental'],financial:['homeOffice','prepaid','deferred','tvm','bond','installment'],financialReports:Object.keys(modules) as Kind[]};
+const isAsset=(p:Workpaper)=>p.kind==='depreciation'||p.kind==='rental';
+const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
+const fmt=(v:string|number|undefined)=>typeof v==='number'?v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):v??'';
+const numberFmt=(key:string,v:string|number|undefined)=>typeof v==='number'&&/^(year|period)$/.test(key.toLowerCase())?String(v):fmt(v);
+type Basis='saved'|'book'|'tax';
+function effective(p:Workpaper,basis:Basis):Workpaper {
+ if(!isAsset(p)||basis==='saved')return p;
+ const override=basis==='book'?p.bookInputs:p.taxInputs;
+ const defaults=basis==='book'?{method:'Straight-line',convention:'Full year',section179:'0',bonus:'0'}:{method:p.kind==='rental'?'Residential 27.5':'MACRS GDS',convention:p.kind==='rental'?'Mid-month':'Half-year',salvage:'0'};
+ return {...p,inputs:{...p.inputs,...defaults,...override}};
+}
+function tableHtml(cols:string[],rows:Row[],totals:Record<string,number>={}){
+ if(!cols.length)return '<p>No schedule rows.</p>';
+ return '<table><thead><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+cols.map(c=>'<td>'+esc(numberFmt(c,row[c]))+'</td>').join('')+'</tr>').join('')+'</tbody>'+(Object.keys(totals).length?'<tfoot><tr>'+cols.map((c,i)=>'<td>'+esc(i===0?'Total':c in totals?fmt(totals[c]):'')+'</td>').join('')+'</tr></tfoot>':'')+'</table>';
+}
+function ScheduleTable({cols,rows,totals={}}:{cols:string[];rows:Row[];totals?:Record<string,number>}){
+ if(!rows.length)return <p className="finance-empty">No schedule rows for this period.</p>;
+ return <div className="finance-table"><table><thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{cols.map(c=><td key={c}>{numberFmt(c,row[c])}</td>)}</tr>)}</tbody>{Object.keys(totals).length>0&&<tfoot><tr>{cols.map((c,i)=><td key={c}>{i===0?'Total':c in totals?fmt(totals[c]):''}</td>)}</tr></tfoot>}</table></div>;
+}
+const reportCss='@page{size:A4 landscape;margin:12mm}body{font:11px Arial;color:#182235}h1{font-size:20px;margin-bottom:4px}h2{font-size:14px;margin-top:18px}h3{font-size:12px}table{width:100%;border-collapse:collapse;margin:8px 0 18px}thead{display:table-header-group}th,td{padding:5px 7px;text-align:right;border-bottom:1px solid #dce2e8}th{background:#e9edf2;font-weight:bold}th:first-child,td:first-child{text-align:left}tfoot td{font-weight:bold;border-top:1px solid #182235;border-bottom:3px double #182235}tr{break-inside:avoid}.notes{white-space:pre-wrap}.item{break-before:page}.item:first-of-type{break-before:auto}';
+export default function Financial({file,onChange,page}:{file:AppFile;onChange:(rows:Workpaper[])=>void;page:FinancePage}){
+ const all=file.financialWorkpapers||[];
+ const [kind,setKind]=useState<Kind>(kinds[page][0]);
  const [selected,setSelected]=useState('');
- const [kind,setKind]=useState<Kind>('loan');
+ const [view,setView]=useState<'register'|'edit'|'report'>(page==='financialReports'?'report':'register');
+ const [period,setPeriod]=useState<Period>({mode:'all',year:new Date().getFullYear(),from:new Date().getFullYear()+'-01-01',to:new Date().getFullYear()+'-12-31'});
+ const [basis,setBasis]=useState<Basis>('saved');
+ const [search,setSearch]=useState('');
  const [msg,setMsg]=useState('');
- const paper=papers.find(p=>p.id===selected);
- const computed=useMemo(()=>{if(!paper)return null;try{return {data:calculate(paper),error:''}}catch(e){return {data:null,error:e instanceof Error?e.message:String(e)}}},[paper]);
- const data=computed?.data;
- function update(p:Workpaper){onChange(papers.map(x=>x.id===p.id?p:x))}
- function add(){const p=newWorkpaper(kind,crypto.randomUUID());onChange([...papers,p]);setSelected(p.id);setMsg('Workpaper created. Changes save with entity file.')}
- function duplicate(){if(!paper)return;const p={...paper,id:crypto.randomUUID(),name:paper.name+' (copy)',inputs:{...paper.inputs}};onChange([...papers,p]);setSelected(p.id)}
- function remove(){if(!paper||!window.confirm('Delete this workpaper?'))return;onChange(papers.filter(p=>p.id!==paper.id));setSelected('')}
- const cols=data?.rows.length?Object.keys(data.rows[0]):[];
- const additive = /^(payment|interest|principal|advance|escrow|recognized|coupon|effective interest|amortization|redemption|rou amortization|lease expense|taxable gain|basis recovery|section 179|bonus|depreciation)$/i;
- const totals = Object.fromEntries(cols.filter(c=>additive.test(c)).map(c=>[c,data?.rows.reduce((sum,row)=>sum+Number(row[c]||0),0)||0]));
- const totalCell=(c:string,i:number)=>i===0?'Total':c in totals?fmt(totals[c]):'';
- const grouped = new Map<string,Record<string,number>>();
- for(const row of data?.rows||[]){const year=String(row.Date||row.Year||'').slice(0,4);if(!/^\d{4}$/.test(year))continue;const agg=grouped.get(year)||{};for(const c of cols.filter(c=>additive.test(c)))agg[c]=(agg[c]||0)+Number(row[c]||0);grouped.set(year,agg)}
- const yearCols=Object.keys(totals);const annualRows=[...grouped].map(([year,agg])=>[year,...yearCols.map(c=>agg[c]||0)]);
- const annualHtml=annualRows.length&&yearCols.length?'<h2>Annual subtotals</h2><table><thead><tr>'+['Year',...yearCols].map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+annualRows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(fmt(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'';
- const name=(file.entity.name+'-'+(paper?.name||'workpaper')).replace(/[^a-z0-9_-]+/gi,'-');
- function html(){if(!paper||!data)throw Error('No valid report');return '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 landscape;margin:12mm}body{font:11px Arial;color:#172235}h1{font-size:22px}h2{font-size:15px}table{width:100%;border-collapse:collapse;margin:12px 0}thead{display:table-header-group}th,td{border-bottom:1px solid #ccd3db;padding:5px;text-align:right}th{background:#e8edf3}th:first-child,td:first-child{text-align:left}tr{break-inside:avoid}tfoot td{font-weight:bold;border-top:1px solid #172235;border-bottom:3px double #172235}.notes{white-space:pre-wrap}</style></head><body><h1>'+esc(paper.name)+'</h1><p>'+esc(file.entity.name)+' | '+esc(file.entity.country)+' | '+esc(file.entity.currency)+'</p><h2>Inputs</h2><table>'+modules[paper.kind].fields.map(f=>'<tr><td>'+esc(f.label)+'</td><td>'+esc(paper.inputs[f.key]||'')+'</td></tr>').join('')+'</table><h2>Summary</h2><table>'+Object.entries(data.summary).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td><b>'+esc(fmt(v))+'</b></td></tr>').join('')+'</table><h2>Schedule</h2><table><thead><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+cols.map(c=>'<td>'+esc(fmt(row[c]))+'</td>').join('')+'</tr>').join('')+'</tbody><tfoot><tr>'+cols.map((c,i)=>'<td>'+esc(totalCell(c,i))+'</td>').join('')+'</tr></tfoot></table>'+annualHtml+'<h2>Notes and limitations</h2><div class="notes">'+esc([paper.notes,...data.warnings].filter(Boolean).join('\n'))+'</div></body></html>'}
- async function output(type:'preview'|'pdf'|'excel'){if(!data||!paper)return;try{const api=window.cgtDesk;if(!api)throw Error('Desktop export is unavailable.');if(type==='preview'){await api.previewPdf(html());setMsg('PDF preview opened.')}else if(type==='pdf'){const path=await api.exportPdf(html(),name+'.pdf');if(path)setMsg('PDF saved: '+path)}else{const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Entity',file.entity.name],['Workpaper',paper.name],['Currency',file.entity.currency],...Object.entries(data.summary)]),'Summary');XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(modules[paper.kind].fields.map(f=>[f.label,paper.inputs[f.key]||''])),'Inputs');XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([cols,...data.rows.map(row=>cols.map(c=>row[c])),cols.map((c,i)=>i===0?'Total':c in totals?totals[c]:'')]),'Schedule');if(annualRows.length&&yearCols.length)XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Year',...yearCols],...annualRows]),'Annual subtotals');XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([[paper.notes],...data.warnings.map(w=>[w])]),'Notes');const path=await api.exportExcel(XLSX.write(book,{bookType:'xlsx',type:'base64'}),name+'.xlsx');if(path)setMsg('Excel saved: '+path)}}catch(e){setMsg('Export failed: '+(e instanceof Error?e.message:String(e)))}}
- return <div className="finance-workspace"><h1>Financial workpapers</h1><p>Offline calculations · {file.entity.name} · {file.entity.currency}</p><div className="finance-toolbar"><select aria-label="New workpaper type" value={kind} onChange={e=>setKind(e.target.value as Kind)}>{Object.entries(modules).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select><button className="button primary" onClick={add}>New workpaper</button><select aria-label="Saved workpaper" value={paper?.id||''} onChange={e=>setSelected(e.target.value)}><option value="">Select saved workpaper ({papers.length})</option>{papers.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></div>{msg&&<p role="status">{msg}</p>}{!paper?<p>Create or select a saved workpaper. Each loan, lease and asset has its own named report. Multiple depreciation workpapers form the fixed asset register below.</p>:<><div className="finance-toolbar"><input aria-label="Workpaper name" value={paper.name} onChange={e=>update({...paper,name:e.target.value})}/><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button><button className="button secondary" disabled={!data} onClick={()=>void output('preview')}>PDF preview</button><button className="button secondary" disabled={!data} onClick={()=>void output('pdf')}>Export PDF</button><button className="button primary" disabled={!data} onClick={()=>void output('excel')}>Export Excel</button></div><div className="finance-fields">{modules[paper.kind].fields.map(f=><label key={f.key}>{f.label}{f.options?<select value={paper.inputs[f.key]??f.initial} onChange={e=>update({...paper,inputs:{...paper.inputs,[f.key]:e.target.value}})}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={paper.inputs[f.key]??f.initial} onChange={e=>update({...paper,inputs:{...paper.inputs,[f.key]:e.target.value}})}/>:<input value={paper.inputs[f.key]??f.initial} onChange={e=>update({...paper,inputs:{...paper.inputs,[f.key]:e.target.value}})}/>}</label>)}</div><label className="finance-notes">Notes / source references<textarea value={paper.notes} onChange={e=>update({...paper,notes:e.target.value})}/></label>{computed?.error&&<p role="alert" className="finance-error">{computed.error}</p>}{data&&<><div className="finance-summary">{Object.entries(data.summary).map(([k,v])=><div key={k}><small>{k}</small><strong>{fmt(v)}</strong></div>)}</div>{data.warnings.map(w=><p key={w} className="finance-warning">{w}</p>)}<div className="finance-table"><table><thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{data.rows.map((row,i)=><tr key={i}>{cols.map(c=><td key={c}>{fmt(row[c])}</td>)}</tr>)}</tbody><tfoot><tr>{cols.map((c,i)=><td key={c}>{totalCell(c,i)}</td>)}</tr></tfoot></table></div>{annualRows.length>0&&yearCols.length>0&&<><h2>Annual subtotals</h2><div className="finance-table"><table><thead><tr>{['Year',...yearCols].map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{annualRows.map(row=><tr key={row[0]}>{row.map((v,i)=><td key={i}>{fmt(v)}</td>)}</tr>)}</tbody></table></div></>}</>}</>}<h2>Fixed asset register</h2><div className="finance-table"><table><thead><tr><th>Asset</th><th>Placed in service</th><th>Cost</th><th>Method</th><th>First year deduction</th></tr></thead><tbody>{papers.filter(p=>p.kind==='depreciation'||p.kind==='rental').map(p=>{let first:string|number='Review inputs';try{first=calculate(p).summary['First year deduction']}catch{}return <tr key={p.id}><td><button className="button secondary" onClick={()=>setSelected(p.id)}>{p.name}</button></td><td>{p.inputs.start}</td><td>{p.inputs.cost}</td><td>{p.inputs.method}</td><td>{fmt(first)}</td></tr>})}</tbody></table></div></div>
+ const [reportType,setReportType]=useState<'all'|Kind>('all');
+ const [scope,setScope]=useState<'individual'|'all'>(page==='financialReports'?'all':'individual');
+ const [detail,setDetail]=useState<'detail'|'summary'>('detail');
+ const [busy,setBusy]=useState(false);
+ const visible=all.filter(p=>kinds[page].includes(p.kind));
+ const filtered=visible.filter(p=>[p.name,p.reference,p.category,p.account].some(v=>(v||'').toLowerCase().includes(search.toLowerCase())));
+ const paper=all.find(p=>p.id===selected);
+ const active=paper?effective(paper,basis):undefined;
+ const endMonth=file.entity.financialYearEndMonth||12;
+ const uk=file.entity.country==='UK';
+ const options=useMemo(()=>yearsFor(visible,endMonth,uk),[all,page,endMonth,uk]);
+ const reportPapers=(scope==='individual'&&paper?[paper]:visible.filter(p=>reportType==='all'||p.kind===reportType)).map(p=>effective(p,basis));
+ const computed=useMemo(()=>{
+ try{
+ const bounds=scopeBounds(period,endMonth,uk);
+ const results=reportPapers.map(p=>{try{return {p,data:scoped(p,bounds),error:''}}catch(e){return {p,data:null,error:e instanceof Error?e.message:String(e)}}});
+ return {bounds,results,error:''};
+ }catch(e){return {bounds:['',''] as [string,string],results:[],error:e instanceof Error?e.message:String(e)}}
+ },[all,selected,scope,reportType,basis,period,endMonth,uk,page]);
+ const reportLabel=period.mode==='all'?'Full term / all years':computed.bounds.join(' to ');
+ const issues=computed.results.filter(r=>r.error);
+ const valid=computed.results.filter(r=>r.data!==null);
+ const canExport=valid.length>0&&!issues.length&&!computed.error;
+ function update(p:Workpaper){onChange(all.map(x=>x.id===p.id?p:x))}
+ function open(p:Workpaper,mode:'edit'|'report'){setSelected(p.id);setScope('individual');setView(mode);setBasis('saved');setMsg('')}
+ function add(){const p=newWorkpaper(kind,crypto.randomUUID());p.name='';p.reference='';p.category='';p.account='';onChange([...all,p]);open(p,'edit');setMsg('New record created. Enter its name and details.')}
+ function duplicate(){if(!paper)return;const p={...paper,id:crypto.randomUUID(),name:(paper.name||'Untitled')+' (copy)',inputs:{...paper.inputs},bookInputs:paper.bookInputs?{...paper.bookInputs}:undefined,taxInputs:paper.taxInputs?{...paper.taxInputs}:undefined};onChange([...all,p]);open(p,'edit')}
+ function remove(){if(!paper||!window.confirm('Permanently delete this record and its schedules?'))return;onChange(all.filter(x=>x.id!==paper.id));setSelected('');setView('register')}
+ function fieldChange(key:string,value:string){
+ if(!paper)return;
+ const shared=['cost','land','use','start'];
+ if(isAsset(paper)&&basis!=='saved'&&!shared.includes(key)){
+ const target=basis==='book'?'bookInputs':'taxInputs';
+ update({...paper,[target]:{...paper[target],[key]:value}});
+ }else update({...paper,inputs:{...paper.inputs,[key]:value}});
+ }
+ function batch(){setScope('all');setSelected('');setView('report');setReportType('all')}
+ function html(){
+ const sections=valid.map(({p,data})=>{if(!data)return '';return '<section class="item"><h2>'+esc(p.name||'Untitled')+' | '+esc(modules[p.kind].label)+'</h2><p>Reference: '+esc(p.reference||'—')+' | Account: '+esc(p.account||'—')+' | Category: '+esc(p.category||'—')+'</p>'+tableHtml(['Description','Amount'],Object.entries(data.summary).map(([k,v])=>({Description:k,Amount:v})))+(detail==='detail'?'<h3>Schedule</h3>'+tableHtml(data.cols,data.rows,data.totals):'')+'<h3>Calculation inputs</h3>'+tableHtml(['Input','Value'],modules[p.kind].fields.map(f=>({Input:f.label,Value:p.inputs[f.key]||''})))+'<p class="notes">'+esc([p.notes,...data.warnings].filter(Boolean).join('\n'))+'</p></section>'}).join('');
+ return '<!doctype html><html><head><meta charset="utf-8"><style>'+reportCss+'</style></head><body><h1>'+esc(file.entity.name)+'</h1><h2>'+esc(scope==='individual'?(paper?.name||'Individual schedule'):titles[page]+' report')+'</h2><p>'+esc(reportLabel)+' | '+esc(file.entity.currency)+' | '+esc(basis==='saved'?'Saved calculation basis':basis==='book'?'Book basis':'Tax basis')+'</p>'+sections+'</body></html>';
+ }
+ async function output(type:'preview'|'pdf'|'excel'){
+ if(!canExport||busy)return;
+ setBusy(true);setMsg('');
+ try{const api=window.cgtDesk;if(!api)throw Error('Desktop export unavailable');
+ const name=(file.entity.name+'-'+(scope==='individual'?paper?.name:titles[page])+'-'+(period.mode==='all'?'full-term':period.mode==='year'?'FY'+period.year:period.from+'-'+period.to)).replace(/[^a-z0-9_-]+/gi,'-');
+ if(type==='preview'){await api.previewPdf(html());setMsg('PDF preview opened.')}
+ else if(type==='pdf'){const p=await api.exportPdf(html(),name+'.pdf');if(p)setMsg('PDF saved: '+p)}
+ else{
+ const book=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Entity',file.entity.name],['Report period',reportLabel],['Currency',file.entity.currency],['Basis',basis],['Item','Measure','Amount'],...valid.flatMap(({p,data})=>Object.entries(data?.summary||{}).map(([k,v])=>[p.name,k,v]))]),'Summary');
+ valid.forEach(({p,data},i)=>{if(!data)return;const lines:(string|number)[][]=[['Record',p.name],['Reference',p.reference||''],['Account',p.account||''],['Report period',reportLabel],...Object.entries(data.summary),[],['Inputs'],...modules[p.kind].fields.map(f=>[f.label,p.inputs[f.key]||'']),[],['Notes',p.notes],...data.warnings.map(w=>[w])];if(detail==='detail')lines.push([],data.cols,...data.rows.map(row=>data.cols.map(c=>row[c]??'')),data.cols.map((c,j)=>j===0?'Total':c in data.totals?data.totals[c]:''));XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(lines),'Item '+(i+1))});
+ const p=await api.exportExcel(XLSX.write(book,{bookType:'xlsx',type:'base64'}),name+'.xlsx');if(p)setMsg('Excel saved: '+p)
+ }
+ }catch(e){setMsg('Export failed: '+(e instanceof Error?e.message:String(e)))}finally{setBusy(false)}
+ }
+ function BasisSelect(){return <label className="finance-inline">Depreciation basis<select value={basis} onChange={e=>setBasis(e.target.value as Basis)}><option value="saved">Saved method</option><option value="book">Book depreciation</option><option value="tax">Tax depreciation</option></select></label>}
+ const regColumns=page==='fixedAssets'||page==='depreciation'?['Asset','Reference','Category','Account','Acquired / in service','Cost','Method','First-year depreciation']:page==='loans'?['Loan','Reference','Account','Start','Principal','Interest %','Regular payment']:page==='leases'?['Lease','Reference','Account','Commencement','Classification','Initial liability','Initial ROU']:['Name','Type','Reference','Account'];
+ function registerValues(p:Workpaper): (string|number)[]{
+ let summary:Record<string,number>={};try{summary=calculate(p).summary}catch{}
+ if(isAsset(p))return [p.reference||'',p.category||'',p.account||'',p.inputs.start||'',Number(p.inputs.cost||0),p.inputs.method||'',summary['First year deduction']??'Review'];
+ if(page==='loans')return [p.reference||'',p.account||'',p.inputs.start||'',Number(p.inputs.principal||0),Number(p.inputs.rate||0),summary['Regular payment']??'Review'];
+ if(page==='leases')return [p.reference||'',p.account||'',p.inputs.start||'',p.inputs.standard||'',summary['Initial lease liability']??'Review',summary['Initial ROU asset']??'Review'];
+ return [modules[p.kind].label,p.reference||'',p.account||''];
+ }
+ return <div className="finance-workspace">
+ <h1>{titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Saved in this entity file</p>
+ <div className="finance-toolbar finance-navigation">
+ <button className={'button '+(view==='register'?'primary':'secondary')} onClick={()=>setView('register')}>Register</button>
+ {paper&&<button className={'button '+(view==='edit'?'primary':'secondary')} onClick={()=>setView('edit')}>Edit selected record</button>}
+ <button className={'button '+(view==='report'?'primary':'secondary')} onClick={batch}>Reports / all records</button>
+ </div>
+ {msg&&<p role="status">{msg}</p>}
+ {view==='register'&&<>
+ <div className="finance-toolbar">{kinds[page].length>1&&<select aria-label="New record type" value={kind} onChange={e=>setKind(e.target.value as Kind)}>{kinds[page].map(k=><option key={k} value={k}>{modules[k].label}</option>)}</select>}
+ <button className="button primary" onClick={add}>{page==='loans'?'Add loan':page==='leases'?'Add lease':page==='fixedAssets'||page==='depreciation'?'Add fixed asset':'Add record'}</button>
+ <input aria-label="Search register" placeholder="Search name, reference, account..." value={search} onChange={e=>setSearch(e.target.value)}/>
+ <button className="button secondary" onClick={batch}>Report for all records</button></div>
+ <div className="finance-table"><table><thead><tr>{regColumns.map(c=><th key={c}>{c}</th>)}<th>Actions</th></tr></thead><tbody>{filtered.map(p=><tr key={p.id}><td><button className="finance-link" onClick={()=>open(p,'edit')}>{p.name||'Untitled'}</button></td>{registerValues(p).map((v,i)=><td key={i}>{fmt(v)}</td>)}<td><button className="button secondary" onClick={()=>open(p,'edit')}>Edit</button> <button className="button primary" onClick={()=>open(p,'report')}>{isAsset(p)?'Depreciation report':'Schedule / report'}</button></td></tr>)}</tbody></table></div>
+ {!filtered.length&&<p className="finance-empty">No records yet. Add a record to begin.</p>}
+ </>}
+ {view==='edit'&&paper&&active&&<>
+ <div className="finance-toolbar"><button className="button secondary" onClick={()=>setView('register')}>Back to register</button><button className="button primary" onClick={()=>setView('report')}>Save & view schedule</button><button className="button secondary" onClick={duplicate}>Duplicate</button><button className="button secondary" onClick={remove}>Delete</button>{isAsset(paper)&&<BasisSelect/>}</div>
+ <div className="finance-fields"><label>Name<input value={paper.name} onChange={e=>update({...paper,name:e.target.value})}/></label><label>Asset / loan / lease reference<input value={paper.reference||''} onChange={e=>update({...paper,reference:e.target.value})}/></label><label>Category<input value={paper.category||''} onChange={e=>update({...paper,category:e.target.value})}/></label><label>Account / lender / lessor<input value={paper.account||''} onChange={e=>update({...paper,account:e.target.value})}/></label>
+ {modules[paper.kind].fields.map(f=><label key={f.key}>{f.label}{f.options?<select value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}>{f.options.map(o=><option key={o}>{o}</option>)}</select>:f.multiline?<textarea rows={3} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>:<input type={f.key==='start'?'date':'text'} value={active.inputs[f.key]??f.initial} onChange={e=>fieldChange(f.key,e.target.value)}/>}</label>)}</div>
+ <label className="finance-notes">Notes / source references<textarea value={paper.notes} onChange={e=>update({...paper,notes:e.target.value})}/></label><p>Changes are saved with the entity file by the existing autosave mechanism.</p>
+ </>}
+ {view==='report'&&<>
+ <div className="finance-toolbar finance-report-options">
+ <label className="finance-inline">Report scope<select value={scope==='individual'?selected:'ALL'} onChange={e=>{if(e.target.value==='ALL'){setScope('all');setSelected('')}else{setScope('individual');setSelected(e.target.value)}}}><option value="ALL">All records</option>{visible.map(p=><option key={p.id} value={p.id}>{p.name||'Untitled'}</option>)}</select></label>
+ {scope==='all'&&<label className="finance-inline">Report type<select value={reportType} onChange={e=>setReportType(e.target.value as 'all'|Kind)}><option value="all">All types</option>{kinds[page].map(k=><option key={k} value={k}>{modules[k].label}</option>)}</select></label>}
+ <label className="finance-inline">Period<select value={period.mode} onChange={e=>setPeriod({...period,mode:e.target.value as Period['mode']})}><option value="all">Entire term / all years</option><option value="year">Financial year</option><option value="custom">Custom date range</option></select></label>
+ {period.mode==='year'&&<label className="finance-inline">FY ending year<input type="number" list="finance-years" value={period.year} onChange={e=>setPeriod({...period,year:Number(e.target.value)})}/><datalist id="finance-years">{options.map(y=><option key={y} value={y}/>)}</datalist></label>}
+ {period.mode==='custom'&&<><label className="finance-inline">From<input type="date" value={period.from} onChange={e=>setPeriod({...period,from:e.target.value})}/></label><label className="finance-inline">To<input type="date" value={period.to} onChange={e=>setPeriod({...period,to:e.target.value})}/></label></>}
+ {(page==='fixedAssets'||page==='depreciation'||page==='financialReports')&&<BasisSelect/>}
+ <label className="finance-inline">Detail<select value={detail} onChange={e=>setDetail(e.target.value as 'detail'|'summary')}><option value="detail">Detailed schedule</option><option value="summary">Summary only</option></select></label></div>
+ <div className="finance-toolbar"><button className="button secondary" onClick={()=>setView('register')}>Back to register</button>{paper&&scope==='individual'&&<button className="button secondary" onClick={()=>setView('edit')}>Edit record</button>}<button className="button primary" disabled={!canExport||busy} onClick={()=>void output('preview')}>PDF Preview</button><button className="button secondary" disabled={!canExport||busy} onClick={()=>void output('pdf')}>Export PDF</button><button className="button secondary" disabled={!canExport||busy} onClick={()=>void output('excel')}>Export Excel</button></div>
+ <div className="finance-report-heading"><h2>{file.entity.name}</h2><h3>{scope==='individual'?paper?.name||'Individual schedule':titles[page]+' report'}</h3><p>{reportLabel} · {file.entity.currency}</p></div>
+ {computed.error&&<p role="alert" className="finance-error">{computed.error}</p>}
+ {computed.results.length===0&&<p className="finance-empty">No records match the report selection.</p>}
+ {computed.results.map(({p,data,error})=><section key={p.id} className="finance-report-item"><h2>{p.name||'Untitled'} <small>{modules[p.kind].label}</small></h2>{error||!data?<p role="alert" className="finance-error">{error}</p>:<><ScheduleTable cols={['Description','Amount']} rows={Object.entries(data.summary).map(([k,v])=>({Description:k,Amount:v}))}/>{detail==='detail'&&<><h3>Schedule</h3><ScheduleTable cols={data.cols} rows={data.rows} totals={data.totals}/></>}{data.warnings.map(w=><p key={w} className="finance-warning">{w}</p>)}</>}</section>)}
+ </>}
+ </div>
 }
