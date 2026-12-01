@@ -333,7 +333,13 @@ export default function App() {
     setDirty(true);
   };
 
-  function create(kind:DocumentKind,country:Country) {
+  async function canReplace():Promise<boolean>{
+    if(!dirty)return true;
+    if(window.confirm('Save current workpaper before switching?'))return await saveNow();
+    return window.confirm('Discard unsaved changes and switch workpaper?');
+  }
+  async function create(kind:DocumentKind,country:Country) {
+    if(!await canReplace())return;
     const doc=createDocument(kind,country,crypto.randomUUID());
     setDocumentSession(v=>v+1);loaded.current=true;setFile(doc);setFilePath('');setDirty(true);setTrace(null);
     setDraft(emptyTransaction(doc.entity.currency));
@@ -372,9 +378,11 @@ export default function App() {
         updatedAt: raw.updatedAt ?? new Date().toISOString()
       };
       validateDocument(opened);
+      if(!await canReplace())return;
       setDocumentSession(v=>v+1);
       loaded.current = true;
       setFile(opened);
+      setTrace(null);
       setFilePath(result.filePath);
       setDraft(emptyTransaction(opened.entity.currency));
       setDirty(false);
@@ -486,6 +494,7 @@ export default function App() {
         </div>
 
         <nav>
+          <WorkpaperMenu onCreate={kind=>void create(kind,file.entity.country)} onOpen={()=>void open()}/>
           {groups.map((group) => (
             <div className="nav-group" key={group.title}>
               <p>{group.title}</p>
@@ -661,12 +670,17 @@ export default function App() {
 }
 
 /** New-file wizard: jurisdiction, entity identity, FY ending month, period preview, and save-location workflow. */
+const workpaperGroups:{title:string;items:[DocumentKind,string][]}[]=[
+ {title:'Financing',items:[['loan','Loan amortization'],['mortgage','Mortgage'],['lease','Lease schedule'],['bond','Bond amortization']]},
+ {title:'Assets & tax',items:[['depreciation','Fixed asset depreciation'],['rental','Rental property depreciation'],['homeOffice','Home office allocation'],['capitalGains','Capital gains'],['installment','Installment sales']]},
+ {title:'Other schedules',items:[['prepaid','Prepaid expenses'],['deferred','Deferred revenue'],['tvm','Time value of money']]}
+];
+function WorkpaperMenu({onCreate,onOpen}:{onCreate:(kind:DocumentKind)=>void;onOpen:()=>void}){
+ return <div className="nav-group"><p>File</p><button type="button" className="nav-button" onClick={onOpen}><span className="nav-icon">OP</span><span>Open workpaper</span></button>{workpaperGroups.map(group=><label key={group.title} style={{display:'block',margin:'8px 0',fontSize:12}}>{group.title}<select aria-label={'New '+group.title+' workpaper'} style={{display:'block',width:'100%',marginTop:4,minWidth:0}} value="" onChange={e=>{const kind=e.target.value as DocumentKind;if(kind)onCreate(kind)}}><option value="">New calculation…</option>{group.items.map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}</select></label>)}</div>;
+}
 function Setup({onCreate,onOpen,message}:{onCreate:(kind:DocumentKind,country:Country)=>void;onOpen:()=>void;message:AppMessage}){
- const country:Country='US';
- const choices:DocumentKind[]=['loan','mortgage','lease','depreciation','rental','capitalGains','homeOffice','prepaid','tvm','bond','installment'];
- return <div className="setup-page"><div className="setup-card"><div className="setup-header"><img className="brand-mark large" src="/logo.png" alt=""/><div><p className="eyebrow">FINANCIAL WORKPAPERS</p><h1>CGT Desk</h1><p>Create a new calculation or open an existing workpaper. No company setup is required.</p></div></div>
- <div className="setup-actions"><button className="button primary large-button" onClick={onOpen}>Open Existing Workpaper</button></div>
- <div className="form-section"><p>United States · USD</p><h2>New workpaper</h2><div className="new-workpaper-grid">{choices.map(kind=><button key={kind} className="button secondary" onClick={()=>onCreate(kind,country)}>{documentLabels[kind]}</button>)}</div></div><MessageBanner message={message}/></div></div>
+ const [country,setCountry]=useState<Country>('US');
+ return <div className="app-shell"><aside className="sidebar"><div className="brand"><img className="brand-mark" src="/logo.png" alt=""/><div><h1>CGT Desk</h1><p>Financial workpapers</p></div></div><label style={{display:'block',margin:'8px 0'}}>Jurisdiction<select style={{display:'block',width:'100%'}} value={country} onChange={e=>setCountry(e.target.value as Country)}><option value="US">United States</option><option value="UK">United Kingdom</option><option value="AU">Australia</option></select></label><nav><WorkpaperMenu onCreate={kind=>onCreate(kind,country)} onOpen={onOpen}/></nav></aside><main className="main-area"><header className="topbar"><span>CGT Desk</span><span>{message.text}</span></header><div style={{padding:24}}><h2>No workpaper open</h2><p>Choose a calculation from the menu or open an existing workpaper.</p></div></main></div>;
 }
 function SavedReports({attachments,documentPath,onRemove}:{attachments:Attachment[];documentPath:string;onRemove:(a:Attachment)=>void}){
  const [message,setMessage]=useState('');
