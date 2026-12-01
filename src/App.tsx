@@ -7,7 +7,7 @@
  * live in src/lib so UI code does not become the source of tax logic.
  */
 
-import Financial from './Financial';
+import Financial, {type FinancePage} from './Financial';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import * as XLSX from 'xlsx';
@@ -65,7 +65,7 @@ import {
   type RowType
 } from './lib/reporting';
 
-type Tab = 'financial' | 'dashboard' | 'assets' | 'transactions' | 'import' | 'yearEndValues' | 'valuations' | 'accounts' | 'reconcile' | 'reports' | 'documents' | 'preferences';
+type Tab = FinancePage | 'dashboard' | 'assets' | 'transactions' | 'import' | 'yearEndValues' | 'valuations' | 'accounts' | 'reconcile' | 'reports' | 'documents' | 'preferences';
 type ImportRow = Record<string, string | number | boolean | Date | null | undefined>;
 type FieldKey =
   | 'date'
@@ -272,7 +272,14 @@ const navigationGroups: { title: string; tabs: { id: Tab; label: string; short: 
   },
   {
     title: 'Financial calculators',
-    tabs: [{ id: 'financial', label: 'Financial Workpapers', short: 'FW' }]
+    tabs: [
+      {id:'loans',label:'Loan Schedules',short:'LN'},
+      {id:'leases',label:'Lease Schedules',short:'LS'},
+      {id:'fixedAssets',label:'Fixed Asset Register',short:'FA'},
+      {id:'depreciation',label:'Depreciation Schedules',short:'DP'},
+      {id:'financialReports',label:'Financial Reports',short:'FR'},
+      {id:'financial',label:'Other Calculators',short:'FW'}
+    ]
   },
   {
     title: 'Tax and Reporting',
@@ -653,7 +660,7 @@ export default function App() {
           />
         )}
         {tab === 'reports' && <Reports file={file} onTrace={setTrace} />}
-        {tab === 'financial' && <Financial key={filePath} file={file} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
+        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={filePath + tab} page={tab} file={file} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
         {tab === 'preferences' && (
           <Preferences
             entity={file.entity}
