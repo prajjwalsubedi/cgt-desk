@@ -58,6 +58,10 @@ export default function Financial({file,onChange,page}:{file:AppFile;onChange:(r
  const issues=computed.results.filter(r=>r.error);
  const valid=computed.results.filter(r=>r.data!==null);
  const canExport=valid.length>0&&!issues.length&&!computed.error;
+ const assetReport=scope==='all'&&valid.length>0&&valid.every(({p})=>isAsset(p));
+ const assetRows:Row[]=assetReport?valid.map(({p,data})=>({Asset:p.name||'Untitled',Reference:p.reference||'',Category:p.category||'',Method:p.inputs.method||'',Cost:Number(p.inputs.cost||0),'Opening NBV':data?.summary['Opening net book value']||0,'Depreciation':data?.summary['Depreciation for period']||0,'Accumulated depreciation':data?.summary['Accumulated depreciation at end']||0,'Closing NBV':data?.summary['Closing net book value']||0})):[];
+ const assetCols=assetRows.length?Object.keys(assetRows[0]):[];
+ const assetTotals=Object.fromEntries(assetCols.slice(4).map(c=>[c,assetRows.reduce((sum,row)=>sum+Number(row[c]||0),0)]));
  function update(p:Workpaper){onChange(all.map(x=>x.id===p.id?p:x))}
  function open(p:Workpaper,mode:'edit'|'report'){setSelected(p.id);setScope('individual');setView(mode);setBasis('saved');setMsg('')}
  function add(){const p=newWorkpaper(kind,crypto.randomUUID());p.name='';p.reference='';p.category='';p.account='';onChange([...all,p]);open(p,'edit');setMsg('New record created. Enter its name and details.')}
@@ -74,7 +78,7 @@ export default function Financial({file,onChange,page}:{file:AppFile;onChange:(r
  function batch(){setScope('all');setSelected('');setView('report');setReportType('all')}
  function html(){
  const sections=valid.map(({p,data})=>{if(!data)return '';return '<section class="item"><h2>'+esc(p.name||'Untitled')+' | '+esc(modules[p.kind].label)+'</h2><p>Reference: '+esc(p.reference||'—')+' | Account: '+esc(p.account||'—')+' | Category: '+esc(p.category||'—')+'</p>'+tableHtml(['Description','Amount'],Object.entries(data.summary).map(([k,v])=>({Description:k,Amount:v})))+(detail==='detail'?'<h3>Schedule</h3>'+tableHtml(data.cols,data.rows,data.totals):'')+'<h3>Calculation inputs</h3>'+tableHtml(['Input','Value'],modules[p.kind].fields.map(f=>({Input:f.label,Value:p.inputs[f.key]||''})))+'<p class="notes">'+esc([p.notes,...data.warnings].filter(Boolean).join('\n'))+'</p></section>'}).join('');
- return '<!doctype html><html><head><meta charset="utf-8"><style>'+reportCss+'</style></head><body><h1>'+esc(file.entity.name)+'</h1><h2>'+esc(scope==='individual'?(paper?.name||'Individual schedule'):titles[page]+' report')+'</h2><p>'+esc(reportLabel)+' | '+esc(file.entity.currency)+' | '+esc(basis==='saved'?'Saved calculation basis':basis==='book'?'Book basis':'Tax basis')+'</p>'+sections+'</body></html>';
+ return '<!doctype html><html><head><meta charset="utf-8"><style>'+reportCss+'</style></head><body><h1>'+esc(file.entity.name)+'</h1><h2>'+esc(scope==='individual'?(paper?.name||'Individual schedule'):titles[page]+' report')+'</h2><p>'+esc(reportLabel)+' | '+esc(file.entity.currency)+' | '+esc(basis==='saved'?'Saved calculation basis':basis==='book'?'Book basis':'Tax basis')+'</p>'+(assetReport?'<h2>Consolidated fixed asset / depreciation register</h2>'+tableHtml(assetCols,assetRows,assetTotals):'')+sections+'</body></html>';
  }
  async function output(type:'preview'|'pdf'|'excel'){
  if(!canExport||busy)return;
@@ -86,6 +90,7 @@ export default function Financial({file,onChange,page}:{file:AppFile;onChange:(r
  else{
  const book=XLSX.utils.book_new();
  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Entity',file.entity.name],['Report period',reportLabel],['Currency',file.entity.currency],['Basis',basis],['Item','Measure','Amount'],...valid.flatMap(({p,data})=>Object.entries(data?.summary||{}).map(([k,v])=>[p.name,k,v]))]),'Summary');
+ if(assetReport)XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([assetCols,...assetRows.map(row=>assetCols.map(c=>row[c])),assetCols.map((c,i)=>i===0?'Total':c in assetTotals?assetTotals[c]:'')]),'Fixed asset register');
  valid.forEach(({p,data},i)=>{if(!data)return;const lines:(string|number)[][]=[['Record',p.name],['Reference',p.reference||''],['Account',p.account||''],['Report period',reportLabel],...Object.entries(data.summary),[],['Inputs'],...modules[p.kind].fields.map(f=>[f.label,p.inputs[f.key]||'']),[],['Notes',p.notes],...data.warnings.map(w=>[w])];if(detail==='detail')lines.push([],data.cols,...data.rows.map(row=>data.cols.map(c=>row[c]??'')),data.cols.map((c,j)=>j===0?'Total':c in data.totals?data.totals[c]:''));XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(lines),'Item '+(i+1))});
  const p=await api.exportExcel(XLSX.write(book,{bookType:'xlsx',type:'base64'}),name+'.xlsx');if(p)setMsg('Excel saved: '+p)
  }
@@ -135,6 +140,7 @@ export default function Financial({file,onChange,page}:{file:AppFile;onChange:(r
  <div className="finance-report-heading"><h2>{file.entity.name}</h2><h3>{scope==='individual'?paper?.name||'Individual schedule':titles[page]+' report'}</h3><p>{reportLabel} · {file.entity.currency}</p></div>
  {computed.error&&<p role="alert" className="finance-error">{computed.error}</p>}
  {computed.results.length===0&&<p className="finance-empty">No records match the report selection.</p>}
+ {assetReport&&<section className="finance-report-item"><h2>Consolidated fixed asset / depreciation register</h2><ScheduleTable cols={assetCols} rows={assetRows} totals={assetTotals}/></section>}
  {computed.results.map(({p,data,error})=><section key={p.id} className="finance-report-item"><h2>{p.name||'Untitled'} <small>{modules[p.kind].label}</small></h2>{error||!data?<p role="alert" className="finance-error">{error}</p>:<><ScheduleTable cols={['Description','Amount']} rows={Object.entries(data.summary).map(([k,v])=>({Description:k,Amount:v}))}/>{detail==='detail'&&<><h3>Schedule</h3><ScheduleTable cols={data.cols} rows={data.rows} totals={data.totals}/></>}{data.warnings.map(w=><p key={w} className="finance-warning">{w}</p>)}</>}</section>)}
  </>}
  </div>
