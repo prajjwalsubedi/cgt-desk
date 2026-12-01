@@ -74,3 +74,6 @@ Pushing a version tag such as `v0.11.0` also creates a GitHub Release and attach
 
 ## Financial workpapers (development)
 Open Financial Workpapers to create separate named loan, mortgage, lease, fixed-asset depreciation, rental, home office, prepaid expense, deferred revenue, time-value, bond and installment-sale schedules. Each is saved in the entity file and has PDF preview, PDF and Excel export. Existing capital gains features are retained. These calculation workpapers are not a substitute for verifying applicable loan terms, accounting standards and tax rules. No production validation is implied.
+
+## Standalone workpaper mode
+New files are individual editable calculations. Choose a workpaper type, enter details, and save manually to a .cgtdesk file anywhere. Open the file to return to its own calculation. There is no required company profile or automatic backup directory. Exported PDF/XLSX reports are stored as snapshots inside the workpaper after Save, and can also be exported beside the workpaper or elsewhere. They are not automatically refreshed when inputs change. Legacy multi-record files open in compatibility mode; existing backup folders are not removed. Capital gains files retain the transaction ledger and reports. Financial calculations remain development workpapers pending validation.

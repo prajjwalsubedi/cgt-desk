@@ -85,7 +85,7 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  if(!canExport||busy)return;
  setBusy(true);setMsg('');
  try{const api=window.cgtDesk;if(!api)throw Error('Desktop export unavailable');
- const name=(file.entity.name+'-'+(scope==='individual'?paper?.name:titles[page])+'-'+(period.mode==='all'?'full-term':period.mode==='year'?'FY'+period.year:period.from+'-'+period.to)).replace(/[^a-z0-9_-]+/gi,'-');
+ const name=((standalone?paper?.name:file.entity.name+'-'+(scope==='individual'?paper?.name:titles[page]))+'-'+(period.mode==='all'?'full-term':period.mode==='year'?'FY'+period.year:period.from+'-'+period.to)).replace(/[^a-z0-9_-]+/gi,'-');
  if(type==='preview'){await api.previewPdf(html());setMsg('PDF preview opened.')}
  else if(type==='pdf'){const out=await api.exportPdfSnapshot(html(),name+'.pdf',documentPath);if(out){onAttachment?.({name:name+'.pdf',format:'pdf',base64:out.base64,createdAt:new Date().toISOString()});setMsg('PDF exported and attached. Save workpaper to retain it: '+out.filePath)}}
  else{
@@ -107,7 +107,7 @@ export default function Financial({file,onChange,page,initialTarget,standalone=f
  return [modules[p.kind].label,p.reference||'',p.account||''];
  }
  return <div className="finance-workspace">
- <h1>{titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Standalone workpaper</p>
+ <h1>{standalone&&paper?modules[paper.kind].label:titles[page]}</h1><p className="finance-subtitle">{file.entity.name} · {file.entity.currency} · Standalone workpaper</p>
  <div className="finance-toolbar finance-navigation">
  {!standalone&&<button className={'button '+(view==='register'?'primary':'secondary')} onClick={()=>setView('register')}>Register</button>}
  {paper&&<button className={'button '+(view==='edit'?'primary':'secondary')} onClick={()=>setView('edit')}>Edit selected record</button>}

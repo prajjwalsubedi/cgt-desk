@@ -1,8 +1,8 @@
 /**
  * Electron main process.
  *
- * Owns native windows, file dialogs, atomic .cgtdesk writes, automatic backup
- * retention, document selection, and PDF/Excel export.  Renderer code never
+ * Owns native windows, file dialogs, atomic standalone .cgtdesk writes,
+ * document selection, and PDF/Excel export.  Renderer code never
  * receives direct Node.js filesystem access.
  */
 

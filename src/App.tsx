@@ -304,6 +304,7 @@ export default function App() {
   const [file, setFile] = useState<AppFile | null>(null);
   const [filePath, setFilePath] = useState('');
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [documentSession,setDocumentSession]=useState(0);
   const [financialTarget,setFinancialTarget]=useState<{id:string;mode:'edit'|'report'}|undefined>(undefined);
   const [message, setMessage] = useState<AppMessage>({ text: 'Ready', tone: 'info' });
   const [dirty, setDirty] = useState(false);
@@ -334,7 +335,7 @@ export default function App() {
 
   function create(kind:DocumentKind,country:Country) {
     const doc=createDocument(kind,country,crypto.randomUUID());
-    loaded.current=true;setFile(doc);setFilePath('');setDirty(true);setTrace(null);
+    setDocumentSession(v=>v+1);loaded.current=true;setFile(doc);setFilePath('');setDirty(true);setTrace(null);
     setDraft(emptyTransaction(doc.entity.currency));
     setFinancialTarget(kind==='capitalGains'?undefined:{id:doc.financialWorkpapers![0].id,mode:'edit'});
     setTab(kind==='capitalGains'?'assets':financialPage(kind));
@@ -371,6 +372,7 @@ export default function App() {
         updatedAt: raw.updatedAt ?? new Date().toISOString()
       };
       validateDocument(opened);
+      setDocumentSession(v=>v+1);
       loaded.current = true;
       setFile(opened);
       setFilePath(result.filePath);
@@ -478,6 +480,7 @@ export default function App() {
         <div className="entity-card">
           <span className="entity-country">{countryName(file.entity.country)}</span>
           <strong>{displayName}</strong>
+          {file.documentKind==='capitalGains'&&<input aria-label="Workpaper name" className="workpaper-name" placeholder="Workpaper name" value={file.entity.name} onChange={e=>change(current=>({...current,entity:{...current.entity,name:e.target.value}}))}/>}
           <small>{file.documentKind?documentLabels[file.documentKind]:'Legacy workpaper'} · {file.entity.taxYearLabel} · FY ends {monthName(file.entity.financialYearEndMonth)} · {file.entity.currency}</small>
           <span className="file-path" title={filePath}>{filePath}</span>
         </div>
@@ -536,6 +539,7 @@ export default function App() {
           <Assets
             holdings={holdings}
             investmentAssets={file.investmentAssets??[]}
+            allowFixed={!file.documentKind}
             fixedAssets={(file.financialWorkpapers??[]).filter(p=>p.kind==='depreciation'||p.kind==='rental')}
             onAddInvestment={(asset)=>change(current=>({...current,investmentAssets:[...(current.investmentAssets??[]),asset]}))}
             onAddFixed={(kind)=>{if(file.documentKind==='capitalGains'){setMessage({text:'Create a separate fixed asset workpaper after closing this file.',tone:'info'});return;}const p=newWorkpaper(kind,crypto.randomUUID());p.name='';change(current=>({...current,financialWorkpapers:[...(current.financialWorkpapers??[]),p]}));setFinancialTarget({id:p.id,mode:'edit'});setTab('fixedAssets')}}
@@ -618,7 +622,7 @@ export default function App() {
         )}
         {tab === 'reports' && <Reports file={displayFile} onTrace={setTrace} documentPath={filePath} onAttachment={saveAttachment} />}
         {tab==='savedReports'&&<SavedReports attachments={file.attachments??[]} documentPath={filePath} onRemove={a=>change(current=>({...current,attachments:(current.attachments??[]).filter(x=>x!==a)}))}/>}
-        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={filePath + tab + (financialTarget?.id||'')} initialTarget={financialTarget} standalone={standalone} documentPath={filePath} onAttachment={saveAttachment} page={tab} file={displayFile} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
+        {(tab === 'financial' || tab === 'loans' || tab === 'leases' || tab === 'fixedAssets' || tab === 'depreciation' || tab === 'financialReports') && <Financial key={documentSession + tab + (financialTarget?.id||'')} initialTarget={financialTarget} standalone={standalone} documentPath={filePath} onAttachment={saveAttachment} page={tab} file={displayFile} onChange={financialWorkpapers => change(current => ({...current, financialWorkpapers}))} />}
         {tab === 'preferences' && (
           <Preferences
             entity={file.entity}
@@ -817,6 +821,7 @@ function Dashboard({
 function Assets({
   holdings,
   investmentAssets,
+  allowFixed,
   fixedAssets,
   onAddInvestment,
   onAddFixed,
@@ -832,6 +837,7 @@ function Assets({
 }: {
   holdings: Holding[];
   investmentAssets:InvestmentAsset[];
+  allowFixed:boolean;
   fixedAssets:Workpaper[];
   onAddInvestment:(asset:InvestmentAsset)=>void;
   onAddFixed:(kind:'depreciation'|'rental')=>void;
@@ -861,8 +867,8 @@ function Assets({
   return (
     <Page>
       <PageTitle title="Asset Ledger" subtitle="Register investments and fixed assets, then review their transactions or depreciation." action={<button className="button primary" onClick={()=>{setAdding(v=>!v);setAssetError('')}}>Add Asset</button>} />
-      {adding&&<div className="panel form-panel"><PanelHeading title="Add asset" subtitle="Investment assets use the transaction ledger. Fixed assets use the shared depreciation register."/><div className="field-grid four"><Field label="Asset type"><select value={assetKind} onChange={e=>setAssetKind(e.target.value as typeof assetKind)}><option value="investment">Investment / capital gains asset</option><option value="depreciation">Fixed asset</option><option value="rental">Rental property</option></select></Field>{assetKind==='investment'&&<><Field label="Asset code *"><input value={newCode} onChange={e=>setNewCode(e.target.value.toUpperCase())}/></Field><Field label="Asset name *"><input value={newName} onChange={e=>setNewName(e.target.value)}/></Field><Field label="Category"><select value={newCategory} onChange={e=>setNewCategory(e.target.value as AssetCategory)}>{categories.map(c=><option key={c} value={c}>{pretty(c)}</option>)}</select></Field></>}</div>{assetError&&<p role="alert">{assetError}</p>}<div className="form-actions"><button className="button primary" onClick={()=>{if(assetKind!=='investment'){onAddFixed(assetKind);return}const code=newCode.trim().toUpperCase();if(!code||!newName.trim()){setAssetError('Enter an asset code and name.');return}if(investmentAssets.some(a=>a.code===code)||holdings.some(h=>h.code===code)||transactions.some(t=>t.shareCode===code)){setAssetError('This asset code already exists.');return}onAddInvestment({code,name:newName.trim(),category:newCategory});setSelectedCode(code);setAdding(false);setNewCode('');setNewName('');setSearch('');setAssetError('')}}>{assetKind==='investment'?'Save Asset':'Continue to Fixed Asset Register'}</button><button className="button secondary" onClick={()=>setAdding(false)}>Cancel</button></div></div>}
-      <div className="panel"><PanelHeading title="Fixed assets" subtitle="Same records as the Fixed Asset Register. Open an asset or its depreciation report directly."/><div className="finance-toolbar"><button className="button secondary" onClick={()=>onAddFixed('depreciation')}>Add Fixed Asset</button></div>{fixedAssets.length?<div className="table-wrap"><table><thead><tr><th>Asset</th><th>Reference</th><th>Cost</th><th>Actions</th></tr></thead><tbody>{fixedAssets.map(p=><tr key={p.id}><td>{p.name||'Untitled'}</td><td>{p.reference||''}</td><td className="number">{money(Number(p.inputs.cost)||0,currency)}</td><td><button className="button secondary small" onClick={()=>onOpenFixed(p.id,'edit')}>Open</button> <button className="button primary small" onClick={()=>onOpenFixed(p.id,'report')}>Depreciation Report</button></td></tr>)}</tbody></table></div>:<p>No fixed assets registered.</p>}</div>
+      {adding&&<div className="panel form-panel"><PanelHeading title="Add asset" subtitle="Investment assets use the transaction ledger. Fixed assets use the shared depreciation register."/><div className="field-grid four"><Field label="Asset type"><select value={assetKind} onChange={e=>setAssetKind(e.target.value as typeof assetKind)}><option value="investment">Investment / capital gains asset</option>{allowFixed&&<><option value="depreciation">Fixed asset</option><option value="rental">Rental property</option></>}</select></Field>{assetKind==='investment'&&<><Field label="Asset code *"><input value={newCode} onChange={e=>setNewCode(e.target.value.toUpperCase())}/></Field><Field label="Asset name *"><input value={newName} onChange={e=>setNewName(e.target.value)}/></Field><Field label="Category"><select value={newCategory} onChange={e=>setNewCategory(e.target.value as AssetCategory)}>{categories.map(c=><option key={c} value={c}>{pretty(c)}</option>)}</select></Field></>}</div>{assetError&&<p role="alert">{assetError}</p>}<div className="form-actions"><button className="button primary" onClick={()=>{if(assetKind!=='investment'){onAddFixed(assetKind);return}const code=newCode.trim().toUpperCase();if(!code||!newName.trim()){setAssetError('Enter an asset code and name.');return}if(investmentAssets.some(a=>a.code===code)||holdings.some(h=>h.code===code)||transactions.some(t=>t.shareCode===code)){setAssetError('This asset code already exists.');return}onAddInvestment({code,name:newName.trim(),category:newCategory});setSelectedCode(code);setAdding(false);setNewCode('');setNewName('');setSearch('');setAssetError('')}}>{assetKind==='investment'?'Save Asset':'Continue to Fixed Asset Register'}</button><button className="button secondary" onClick={()=>setAdding(false)}>Cancel</button></div></div>}
+      {allowFixed&&<div className="panel"><PanelHeading title="Fixed assets" subtitle="Same records as the Fixed Asset Register. Open an asset or its depreciation report directly."/><div className="finance-toolbar"><button className="button secondary" onClick={()=>onAddFixed('depreciation')}>Add Fixed Asset</button></div>{fixedAssets.length?<div className="table-wrap"><table><thead><tr><th>Asset</th><th>Reference</th><th>Cost</th><th>Actions</th></tr></thead><tbody>{fixedAssets.map(p=><tr key={p.id}><td>{p.name||'Untitled'}</td><td>{p.reference||''}</td><td className="number">{money(Number(p.inputs.cost)||0,currency)}</td><td><button className="button secondary small" onClick={()=>onOpenFixed(p.id,'edit')}>Open</button> <button className="button primary small" onClick={()=>onOpenFixed(p.id,'report')}>Depreciation Report</button></td></tr>)}</tbody></table></div>:<p>No fixed assets registered.</p>}</div>}
       <div className="workspace-split">
         <div className="panel asset-list-panel">
           <Field label="Find asset">
