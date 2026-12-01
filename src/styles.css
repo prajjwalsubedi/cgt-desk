@@ -950,3 +950,22 @@ td small { color: #7c8a9d; font-size: 9px; }
     grid-template-columns: 1fr;
   }
 }
+
+/* Compact financial workpapers, using the same visual hierarchy as the report center. */
+.finance-workspace{padding:24px;max-width:1600px;margin:auto}
+.finance-workspace h1{font-size:22px;margin:0 0 4px}.finance-workspace h2{font-size:16px;margin-top:24px}
+.finance-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.finance-toolbar input,.finance-toolbar select,.finance-fields input,.finance-fields select,.finance-fields textarea,.finance-notes textarea{border:1px solid #c5cfdd;border-radius:5px;padding:8px;background:#fff;color:#172235;min-width:0}
+.finance-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;padding:16px;background:white;border:1px solid #d5dde7;border-radius:8px}
+.finance-fields label,.finance-notes{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600}
+.finance-notes{margin-top:12px}.finance-summary{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.finance-summary>div{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #d5dde7;border-radius:6px;padding:12px;min-width:145px}
+.finance-summary strong{font-size:19px;font-variant-numeric:tabular-nums}
+.finance-table{overflow:auto;border:1px solid #d5dde7;background:#fff;max-height:560px}
+.finance-table table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:12px}
+.finance-table th,.finance-table td{padding:8px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9ef}
+.finance-table th{position:sticky;top:0;background:#e8edf3;font-weight:700}
+.finance-table th:first-child,.finance-table td:first-child{text-align:left}
+.finance-table tbody tr:nth-child(even){background:#f7f9fc}
+.finance-table tfoot td{font-weight:700;border-top:1px solid #334155;border-bottom:3px double #334155}
+.finance-error{color:#a11d24}.finance-warning{font-size:12px;color:#72521b}

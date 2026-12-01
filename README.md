@@ -71,3 +71,6 @@ Every push to `main` runs tests and produces the standard desktop installer arti
 The separate Microsoft Store workflow runs manually or for version tags and produces the Windows x64 `.msix` artifact.
 
 Pushing a version tag such as `v0.11.0` also creates a GitHub Release and attaches the generated installers. The CI builds are unsigned development builds until Windows code-signing and Apple Developer signing/notarization credentials are configured.
+
+## Financial workpapers (development)
+Open Financial Workpapers to create separate named loan, mortgage, lease, fixed-asset depreciation, rental, home office, prepaid expense, deferred revenue, time-value, bond and installment-sale schedules. Each is saved in the entity file and has PDF preview, PDF and Excel export. Existing capital gains features are retained. These calculation workpapers are not a substitute for verifying applicable loan terms, accounting standards and tax rules. No production validation is implied.

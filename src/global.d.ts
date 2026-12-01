@@ -7,6 +7,7 @@ declare global { interface Window { cgtDesk?: {
   saveAs(data:unknown,name:string):Promise<{filePath:string;backupPath:string}|null>;
   openFile():Promise<{filePath:string;data:unknown}|null>;
   exportExcel(base64:string,name:string):Promise<string|null>;
+  previewPdf(html:string):Promise<void>;
   exportPdf(html:string,name:string):Promise<string|null>;
   chooseDocuments():Promise<string[]>;
 } } }
