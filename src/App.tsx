@@ -505,62 +505,82 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <img className="brand-mark" src="/logo.png" alt="" />
-          <div>
-            <h1>CGT Desk</h1>
-            <p>Capital gains workpapers</p>
+    <div className="app-shell tv-shell">
+      <div className="tv-titlebar">
+        <img src="/logo.png" alt="" />
+        <span>CGT Desk 5 - [{file.entity.name}{dirty ? ' *' : ''}] - {filePath.split(/[\\/]/).pop() || 'Untitled'}</span>
+      </div>
+
+      <div className="tv-menubar" role="menubar">
+        <div className="tv-menu">
+          <button type="button" className="tv-menu-label">File</button>
+          <div className="tv-dropdown">
+            <button type="button" onClick={() => void saveNow('manual')}>Save &amp; Backup</button>
+            <button type="button" onClick={() => void saveAs()}>Save As...</button>
+            <hr />
+            <button type="button" onClick={() => void closeFile()}>Close File</button>
           </div>
         </div>
-
-        <div className="entity-card">
-          <span className="entity-country">{countryName(file.entity.country)}</span>
-          <strong>{file.entity.name}</strong>
-          <small>{file.entity.entityType} · {file.entity.taxYearLabel} · FY ends {monthName(file.entity.financialYearEndMonth)} · {file.entity.currency}</small>
-          <span className="file-path" title={filePath}>{filePath}</span>
-        </div>
-
-        <nav>
-          {navigationGroups.map((group) => (
-            <div className="nav-group" key={group.title}>
-              <p>{group.title}</p>
+        {navigationGroups.map((group) => (
+          <div className="tv-menu" key={group.title}>
+            <button type="button" className="tv-menu-label">{group.title}</button>
+            <div className="tv-dropdown">
               {group.tabs.map((item) => (
-                <button
-                  type="button"
-                  className={tab === item.id ? 'nav-button active' : 'nav-button'}
-                  onClick={() => setTab(item.id)}
-                  key={item.id}
-                >
-                  <span className="nav-icon">{item.short}</span>
-                  <span>{item.label}</span>
+                <button type="button" key={item.id} className={tab === item.id ? 'checked' : ''} onClick={() => setTab(item.id)}>
+                  {item.label}
                 </button>
               ))}
             </div>
-          ))}
-        </nav>
+          </div>
+        ))}
+      </div>
 
-        <div className="sidebar-actions">
-          <button type="button" onClick={() => void saveNow('manual')}><b>Save & Backup</b></button>
-          <button type="button" onClick={() => void saveAs()}>Save As</button>
-          <button type="button" onClick={() => void closeFile()}>Close File</button>
+      <div className="tv-toolbar">
+        <button type="button" onClick={() => void saveNow('manual')} title="Save & Backup"><b>SV</b><span>Save</span></button>
+        <button type="button" onClick={() => void saveAs()} title="Save As"><b>SA</b><span>Save As</span></button>
+        <i className="tv-sep" />
+        {navigationGroups.flatMap((group) => group.tabs).filter((item) => ['dashboard', 'transactions', 'import', 'yearEndValues', 'reports'].includes(item.id)).map((item) => (
+          <button type="button" key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)} title={item.label}>
+            <b>{item.short}</b><span>{item.label}</span>
+          </button>
+        ))}
+        <i className="tv-sep" />
+        <button type="button" onClick={() => void closeFile()} title="Close File"><b>X</b><span>Close</span></button>
+      </div>
+
+      <div className="tv-body">
+        <aside className="sidebar tv-navigator">
+          <div className="tv-nav-head">Navigator</div>
+          <div className="entity-card">
+            <span className="entity-country">{countryName(file.entity.country)}</span>
+            <strong>{file.entity.name}</strong>
+            <small>{file.entity.entityType} · {file.entity.taxYearLabel} · FY ends {monthName(file.entity.financialYearEndMonth)} · {file.entity.currency}</small>
+          </div>
+          <nav>
+            {navigationGroups.map((group) => (
+              <div className="nav-group" key={group.title}>
+                <p>{group.title}</p>
+                {group.tabs.map((item) => (
+                  <button
+                    type="button"
+                    className={tab === item.id ? 'nav-button active' : 'nav-button'}
+                    onClick={() => setTab(item.id)}
+                    key={item.id}
+                  >
+                    <span className="nav-icon">{item.short}</span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </aside>
+
+      <main className="main-area tv-document">
+        <div className="tv-tabstrip">
+          <span className="tv-tab">{navigationGroups.flatMap((group) => group.tabs).find((item) => item.id === tab)?.label}</span>
+          {calculation.error && <span className="error-badge">Calculation review required</span>}
         </div>
-      </aside>
-
-      <main className="main-area">
-        <header className="topbar">
-          <div>
-            <span className="method-badge">{methodLabel(file.entity.country)}</span>
-            {calculation.error && <span className="error-badge">Calculation review required</span>}
-          </div>
-          <div className={`app-message ${message.tone}`}>
-            <span className={dirty ? 'save-dot dirty' : 'save-dot'} />
-            <span>{dirty ? 'Unsaved changes' : 'Saved'}</span>
-            <span className="message-divider">·</span>
-            <span>{message.text}</span>
-          </div>
-        </header>
 
         {tab === 'dashboard' && (
           <Dashboard
@@ -678,6 +698,16 @@ export default function App() {
           />
         )}
       </main>
+      </div>
+
+      <div className="tv-statusbar">
+        <span className={dirty ? 'save-dot dirty' : 'save-dot'} />
+        <span>{dirty ? 'Unsaved changes' : 'Saved'}</span>
+        <span className="tv-status-cell">{message.text}</span>
+        <span className="tv-status-cell">{methodLabel(file.entity.country)}</span>
+        <span className="tv-status-cell">{file.entity.currency}</span>
+        <span className="tv-status-cell">{file.transactions.length} transactions</span>
+      </div>
 
       {trace && <TracePanel trace={trace} onClose={() => setTrace(null)} />}
     </div>
